@@ -4,8 +4,10 @@ import { Api, Jellyfin } from "@jellyfin/sdk";
 import { getUserViewsApi } from "@jellyfin/sdk/lib/utils/api/user-views-api";
 import { getItemsApi } from "@jellyfin/sdk/lib/utils/api/items-api";
 import { getGenresApi } from "@jellyfin/sdk/lib/utils/api/genres-api";
+import { getTvShowsApi } from "@jellyfin/sdk/lib/utils/api/tv-shows-api";
 import { BaseItemKind } from "@jellyfin/sdk/lib/generated-client/models/base-item-kind";
 import { ItemFields } from "@jellyfin/sdk/lib/generated-client/models/item-fields";
+import { SortOrder } from "@jellyfin/sdk/lib/generated-client/models/sort-order";
 import { httpFetch } from "./httpFetch";
 import http from "http";
 import https from "https";
@@ -81,6 +83,41 @@ export function redactUrlSecrets(url: URL): string {
         }
     }
     return copy.toString();
+}
+
+/**
+ * Maps a Jellyfin BoxSet (Collection) metadata `DisplayOrder` value to the matching
+ * Jellyfin `SortBy` / `SortOrder` parameters. When unset or "Default", Jellyfin sorts
+ * collections chronologically by release date (`PremiereDate`, `ProductionYear`, `SortName`).
+ */
+export function resolveCollectionSort(displayOrder?: string | null): {
+    sortBy: string[];
+    sortOrder: SortOrder[];
+} {
+    switch ((displayOrder || "").trim().toLowerCase()) {
+        case "sortname":
+            return { sortBy: ["SortName", "ProductionYear"], sortOrder: [SortOrder.Ascending] };
+        case "datecreated":
+            return { sortBy: ["DateCreated", "SortName"], sortOrder: [SortOrder.Ascending] };
+        case "datelastcontentadded":
+            return { sortBy: ["DateLastContentAdded", "SortName"], sortOrder: [SortOrder.Descending] };
+        case "communityrating":
+            return { sortBy: ["CommunityRating", "SortName"], sortOrder: [SortOrder.Descending] };
+        case "criticrating":
+            return { sortBy: ["CriticRating", "SortName"], sortOrder: [SortOrder.Descending] };
+        case "officialrating":
+            return { sortBy: ["OfficialRating", "SortName"], sortOrder: [SortOrder.Ascending] };
+        case "runtime":
+            return { sortBy: ["Runtime", "SortName"], sortOrder: [SortOrder.Ascending] };
+        case "premieredate":
+        case "default":
+        case "":
+        default:
+            return {
+                sortBy: ["PremiereDate", "ProductionYear", "SortName"],
+                sortOrder: [SortOrder.Ascending],
+            };
+    }
 }
 
 export default class JellyfinClient {
@@ -542,6 +579,8 @@ export default class JellyfinClient {
         const itemsResponse = await getItemsApi(this._api).getItems({
             userId: this.userId!,
             parentId: parent,
+            sortBy: ["SortName", "ProductionYear"],
+            sortOrder: [SortOrder.Ascending],
         });
 
         return itemsResponse.data.Items;
@@ -818,6 +857,7 @@ export default class JellyfinClient {
                 userId: this.userId!,
                 parentId: libraryId,
                 sortBy: ["SortName"],
+                sortOrder: [SortOrder.Ascending],
                 enableImages: false,
             });
             const items = response.data.Items || [];
@@ -833,6 +873,7 @@ export default class JellyfinClient {
                 userId: this.userId!,
                 includeItemTypes: [BaseItemKind.BoxSet],
                 sortBy: ["SortName"],
+                sortOrder: [SortOrder.Ascending],
                 enableImages: false,
             });
             const items = response.data.Items || [];
@@ -861,6 +902,8 @@ export default class JellyfinClient {
                 collapseBoxSetItems: groupCollections,
                 excludeItemTypes: groupCollections ? undefined : [BaseItemKind.BoxSet],
                 genreIds: cleanGenreIds.length > 0 ? cleanGenreIds : undefined,
+                sortBy: ["SortName", "ProductionYear"],
+                sortOrder: [SortOrder.Ascending],
                 fields: [
                     ItemFields.PrimaryImageAspectRatio,
                     ItemFields.MediaStreams,
@@ -908,9 +951,9 @@ export default class JellyfinClient {
 
     public async getTVShowSeasons(showId: string) {
         return this.withAuthRetry(async () => {
-            const seasonsResponse = await getItemsApi(this._api).getItems({
+            const seasonsResponse = await getTvShowsApi(this._api).getSeasons({
+                seriesId: showId,
                 userId: this.userId!,
-                parentId: showId,
                 fields: [ItemFields.PrimaryImageAspectRatio, ItemFields.SeriesPrimaryImage],
             });
 
@@ -926,6 +969,7 @@ export default class JellyfinClient {
 
                 return {
                     itemId: season.Id,
+                    seriesId: season.SeriesId || showId,
                     name: season.Name,
                     index: season.IndexNumber,
                     thumbnailUrl,
@@ -950,7 +994,8 @@ export default class JellyfinClient {
                 limit,
                 startIndex: offset,
                 genreIds: cleanGenreIds.length > 0 ? cleanGenreIds : undefined,
-                sortBy: ["SortName"],
+                sortBy: ["SortName", "ProductionYear"],
+                sortOrder: [SortOrder.Ascending],
                 fields: [ItemFields.PrimaryImageAspectRatio, ItemFields.ChildCount],
             });
 
@@ -967,11 +1012,29 @@ export default class JellyfinClient {
 
     public async getCollectionItems(collectionId: string, limit: number = 100, offset: number = 0) {
         return this.withAuthRetry(async () => {
+            // Honor the collection's Jellyfin DisplayOrder metadata (Release Date vs Sort Title, etc.)
+            let displayOrder: string | null | undefined;
+            try {
+                const metaResponse = await getItemsApi(this._api).getItems({
+                    userId: this.userId!,
+                    ids: [collectionId],
+                    fields: [ItemFields.Settings],
+                    enableImages: false,
+                    enableTotalRecordCount: false,
+                });
+                displayOrder = metaResponse.data.Items?.[0]?.DisplayOrder;
+            } catch (err) {
+                console.warn(`Could not read DisplayOrder for collection ${collectionId}; using default:`, err);
+            }
+            const { sortBy, sortOrder } = resolveCollectionSort(displayOrder);
+
             const itemsResponse = await getItemsApi(this._api).getItems({
                 userId: this.userId!,
                 parentId: collectionId,
                 limit,
                 startIndex: offset,
+                sortBy,
+                sortOrder,
                 fields: [
                     ItemFields.PrimaryImageAspectRatio,
                     ItemFields.MediaStreams,
@@ -1128,22 +1191,24 @@ export default class JellyfinClient {
             Array.from({ length: Math.min(CONCURRENCY, validSeasons.length) }, async () => {
                 while (cursor < validSeasons.length) {
                     const idx = cursor++;
-                    seasonEpisodes[idx] = await this.getSeasonEpisodes(validSeasons[idx].itemId!);
+                    seasonEpisodes[idx] = await this.getSeasonEpisodes(validSeasons[idx].itemId!, showId);
                 }
             }),
         );
 
+        const seenEpisodeIds = new Set<string>();
         for (let i = 0; i < validSeasons.length; i++) {
             const season = validSeasons[i];
             const episodes = seasonEpisodes[i] || [];
             for (const ep of episodes) {
-                if (!ep.itemId) continue;
+                if (!ep.itemId || seenEpisodeIds.has(ep.itemId)) continue;
+                seenEpisodeIds.add(ep.itemId);
                 results.push({
                     itemId: ep.itemId,
                     name: ep.name,
                     index: ep.index,
-                    seasonIndex: season.index,
-                    seasonName: season.name,
+                    seasonIndex: ep.seasonIndex ?? season.index,
+                    seasonName: ep.seasonName || season.name,
                     thumbnailUrl: ep.thumbnailUrl,
                     hasSubtitles: ep.hasSubtitles,
                     subtitles: ep.subtitles,
@@ -1158,13 +1223,30 @@ export default class JellyfinClient {
         return results;
     }
 
-    public async getSeasonEpisodes(seasonId: string) {
+    public async getSeasonEpisodes(seasonId: string, seriesId?: string) {
         return this.withAuthRetry(async () => {
-            const episodesResponse = await getItemsApi(this._api).getItems({
-                userId: this.userId!,
-                parentId: seasonId,
-                fields: [ItemFields.PrimaryImageAspectRatio, ItemFields.MediaStreams, ItemFields.MediaSources],
-            });
+            const episodeFields = [
+                ItemFields.PrimaryImageAspectRatio,
+                ItemFields.MediaStreams,
+                ItemFields.MediaSources,
+            ];
+
+            // Use Jellyfin's official TvShowsApi.getEpisodes when seriesId is known so server-side
+            // DisplayOrder (Aired/DVD/Absolute) and in-season specials placement are honored.
+            const episodesResponse = seriesId
+                ? await getTvShowsApi(this._api).getEpisodes({
+                      seriesId,
+                      userId: this.userId!,
+                      seasonId,
+                      fields: episodeFields,
+                  })
+                : await getItemsApi(this._api).getItems({
+                      userId: this.userId!,
+                      parentId: seasonId,
+                      sortBy: ["ParentIndexNumber", "IndexNumber", "SortName"],
+                      sortOrder: [SortOrder.Ascending],
+                      fields: episodeFields,
+                  });
 
             const episodes = episodesResponse.data.Items || [];
             return episodes.map(episode => {
@@ -1175,6 +1257,8 @@ export default class JellyfinClient {
                     itemId: episode.Id,
                     name: episode.Name,
                     index: episode.IndexNumber,
+                    seasonIndex: episode.ParentIndexNumber,
+                    seasonName: episode.SeasonName,
                     thumbnailUrl: this.getImageUrl(episode.Id!, 'Primary', episode.ImageTags),
                     hasSubtitles: subtitles.length > 0,
                     subtitles,
@@ -1220,6 +1304,9 @@ export default class JellyfinClient {
                 itemId: item.Id,
                 name: item.Name,
                 type: item.Type,
+                index: item.IndexNumber,
+                seriesId: item.SeriesId || undefined,
+                seriesName: item.SeriesName || undefined,
                 thumbnailUrl: this.getImageUrl(item.Id!, 'Primary', item.ImageTags),
                 hasEnglishDub,
                 isAnimeSubOnly,

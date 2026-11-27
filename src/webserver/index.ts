@@ -235,7 +235,11 @@ app.get("/tvshows/:showId/episodes", requireJellyfin, async (req, res) => {
 app.get("/seasons/:seasonId/episodes", requireJellyfin, async (req, res) => {
     try {
         const { seasonId } = req.params;
-        const episodes = await client.getSeasonEpisodes(seasonId);
+        const seriesId =
+            typeof req.query.seriesId === "string" && req.query.seriesId.trim()
+                ? req.query.seriesId.trim()
+                : undefined;
+        const episodes = await client.getSeasonEpisodes(seasonId, seriesId);
         res.json(episodes);
     } catch (error) {
         console.error("Error fetching season episodes:", error);

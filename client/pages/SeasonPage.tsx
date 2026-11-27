@@ -29,7 +29,7 @@ function SeasonPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const navigationType = useNavigationType();
-  const navState = (location.state || {}) as { showName?: string };
+  const navState = (location.state || {}) as { showName?: string; showId?: string };
   const { addItem, addItems } = useQueue();
 
   const cacheKey = `season:${seasonId || ''}`;
@@ -63,9 +63,11 @@ function SeasonPage() {
         }
         const seasonData = await seasonResponse.json();
         const resolvedName = seasonData.name || `Season ${seasonData.index || 'Unknown'}`;
+        const resolvedSeriesId = navState.showId || seasonData.seriesId;
         setSeasonName(resolvedName);
 
-        const episodesResponse = await fetch(`/seasons/${seasonId}/episodes`);
+        const query = resolvedSeriesId ? `?seriesId=${encodeURIComponent(resolvedSeriesId)}` : '';
+        const episodesResponse = await fetch(`/seasons/${seasonId}/episodes${query}`);
         if (!episodesResponse.ok) {
           throw new Error(`Failed to fetch episodes: ${episodesResponse.status}`);
         }
@@ -82,7 +84,7 @@ function SeasonPage() {
     };
 
     fetchEpisodes();
-  }, [seasonId, cacheKey]);
+  }, [seasonId, cacheKey, navState.showId]);
 
   const contextLabel = navState.showName ? `${navState.showName} · ${seasonName}` : seasonName;
 

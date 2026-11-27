@@ -4,7 +4,15 @@ const assert = require("node:assert/strict");
 const http = require("node:http");
 
 const JellyfinClient = require("../dist/jellyfin/client").default;
-const { redactUrlSecrets } = require("../dist/jellyfin/client");
+const { redactUrlSecrets, resolveCollectionSort } = require("../dist/jellyfin/client");
+
+function extractQuery(url) {
+    const out = {};
+    for (const key of new Set(url.searchParams.keys())) {
+        out[key] = url.searchParams.getAll(key).join(",");
+    }
+    return out;
+}
 
 function startMockJellyfin() {
     let authCount = 0;
@@ -12,6 +20,10 @@ function startMockJellyfin() {
     let failFirstViewsWith401 = false;
     let failFirstStreamWith401 = false;
     let lastLibraryQuery = null;
+    let lastCollectionsListQuery = null;
+    const collectionQueries = {};
+    let lastFallbackSeasonQuery = null;
+    const showsRequests = [];
 
     const server = http.createServer((req, res) => {
         const url = new URL(req.url, "http://127.0.0.1");
@@ -58,7 +70,79 @@ function startMockJellyfin() {
             return;
         }
 
+        if (url.pathname === "/Shows/show-1/Seasons") {
+            showsRequests.push({ path: url.pathname, query: extractQuery(url) });
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(
+                JSON.stringify({
+                    Items: [
+                        {
+                            Id: "season-1",
+                            Name: "Season 1",
+                            IndexNumber: 1,
+                            ImageTags: { Primary: "s1tag" },
+                            SeriesId: "show-1",
+                            SeriesPrimaryImageTag: "showtag",
+                        },
+                        {
+                            Id: "season-2",
+                            Name: "Season 2",
+                            IndexNumber: 2,
+                            ImageTags: {},
+                            SeriesId: "show-1",
+                            SeriesPrimaryImageTag: "showtag",
+                        },
+                    ],
+                }),
+            );
+            return;
+        }
+
+        if (url.pathname === "/Shows/show-1/Episodes") {
+            showsRequests.push({ path: url.pathname, query: extractQuery(url) });
+            const seasonId = url.searchParams.get("seasonId");
+            res.writeHead(200, { "Content-Type": "application/json" });
+            if (seasonId === "season-1") {
+                res.end(
+                    JSON.stringify({
+                        Items: [
+                            {
+                                Id: "ep-1",
+                                Name: "Pilot",
+                                Type: "Episode",
+                                IndexNumber: 1,
+                                ParentIndexNumber: 1,
+                                SeasonName: "Season 1",
+                                MediaStreams: [],
+                            },
+                        ],
+                    }),
+                );
+            } else {
+                res.end(JSON.stringify({ Items: [] }));
+            }
+            return;
+        }
+
         if (url.pathname === "/Items") {
+            if (url.searchParams.get("ids") === "col-1") {
+                res.writeHead(200, { "Content-Type": "application/json" });
+                res.end(
+                    JSON.stringify({
+                        Items: [{ Id: "col-1", Name: "Dragon Ball Collection", Type: "BoxSet", DisplayOrder: "PremiereDate" }],
+                    }),
+                );
+                return;
+            }
+            if (url.searchParams.get("ids") === "col-sortname") {
+                res.writeHead(200, { "Content-Type": "application/json" });
+                res.end(
+                    JSON.stringify({
+                        Items: [{ Id: "col-sortname", Name: "Custom Order Collection", Type: "BoxSet", DisplayOrder: "SortName" }],
+                    }),
+                );
+                return;
+            }
             if (url.searchParams.get("parentId") === "lib-tv") {
                 res.writeHead(200, { "Content-Type": "application/json" });
                 res.end(
@@ -106,6 +190,7 @@ function startMockJellyfin() {
                 return;
             }
             if (url.searchParams.get("includeItemTypes") === "BoxSet") {
+                lastCollectionsListQuery = extractQuery(url);
                 res.writeHead(200, { "Content-Type": "application/json" });
                 res.end(
                     JSON.stringify({
@@ -123,6 +208,7 @@ function startMockJellyfin() {
                 return;
             }
             if (url.searchParams.get("parentId") === "col-1") {
+                collectionQueries["col-1"] = extractQuery(url);
                 res.writeHead(200, { "Content-Type": "application/json" });
                 res.end(
                     JSON.stringify({
@@ -145,7 +231,25 @@ function startMockJellyfin() {
                 );
                 return;
             }
+            if (url.searchParams.get("parentId") === "col-sortname") {
+                collectionQueries["col-sortname"] = extractQuery(url);
+                res.writeHead(200, { "Content-Type": "application/json" });
+                res.end(
+                    JSON.stringify({
+                        Items: [
+                            {
+                                Id: "movie-a",
+                                Name: "Alpha",
+                                Type: "Movie",
+                                MediaStreams: [],
+                            },
+                        ],
+                    }),
+                );
+                return;
+            }
             if (url.searchParams.get("parentId") === "season-1") {
+                lastFallbackSeasonQuery = extractQuery(url);
                 res.writeHead(200, { "Content-Type": "application/json" });
                 res.end(
                     JSON.stringify({
@@ -167,34 +271,8 @@ function startMockJellyfin() {
                 res.end(JSON.stringify({ Items: [] }));
                 return;
             }
-            if (url.searchParams.get("parentId") === "show-1") {
-                res.writeHead(200, { "Content-Type": "application/json" });
-                res.end(
-                    JSON.stringify({
-                        Items: [
-                            {
-                                Id: "season-1",
-                                Name: "Season 1",
-                                IndexNumber: 1,
-                                ImageTags: { Primary: "s1tag" },
-                                SeriesId: "show-1",
-                                SeriesPrimaryImageTag: "showtag",
-                            },
-                            {
-                                Id: "season-2",
-                                Name: "Season 2",
-                                IndexNumber: 2,
-                                ImageTags: {},
-                                SeriesId: "show-1",
-                                SeriesPrimaryImageTag: "showtag",
-                            },
-                        ],
-                    }),
-                );
-                return;
-            }
             if (url.searchParams.get("parentId") === "lib-1") {
-                lastLibraryQuery = Object.fromEntries(url.searchParams.entries());
+                lastLibraryQuery = extractQuery(url);
             }
             res.writeHead(200, { "Content-Type": "application/json" });
             res.end(
@@ -275,6 +353,10 @@ function startMockJellyfin() {
                 baseUrl: `http://127.0.0.1:${port}`,
                 getAuthCount: () => authCount,
                 getLastLibraryQuery: () => lastLibraryQuery,
+                getLastCollectionsListQuery: () => lastCollectionsListQuery,
+                getCollectionQuery: (id) => collectionQueries[id],
+                getLastFallbackSeasonQuery: () => lastFallbackSeasonQuery,
+                getShowsRequests: () => showsRequests,
                 triggerViews401: () => {
                     failFirstViewsWith401 = true;
                 },
@@ -287,6 +369,33 @@ function startMockJellyfin() {
 }
 
 describe("JellyfinClient fixes", () => {
+    it("maps Jellyfin collection DisplayOrder metadata to the matching SortBy / SortOrder", () => {
+        assert.deepEqual(resolveCollectionSort(undefined), {
+            sortBy: ["PremiereDate", "ProductionYear", "SortName"],
+            sortOrder: ["Ascending"],
+        });
+        assert.deepEqual(resolveCollectionSort("Default"), {
+            sortBy: ["PremiereDate", "ProductionYear", "SortName"],
+            sortOrder: ["Ascending"],
+        });
+        assert.deepEqual(resolveCollectionSort("PremiereDate"), {
+            sortBy: ["PremiereDate", "ProductionYear", "SortName"],
+            sortOrder: ["Ascending"],
+        });
+        assert.deepEqual(resolveCollectionSort("SortName"), {
+            sortBy: ["SortName", "ProductionYear"],
+            sortOrder: ["Ascending"],
+        });
+        assert.deepEqual(resolveCollectionSort("DateCreated"), {
+            sortBy: ["DateCreated", "SortName"],
+            sortOrder: ["Ascending"],
+        });
+        assert.deepEqual(resolveCollectionSort("CommunityRating"), {
+            sortBy: ["CommunityRating", "SortName"],
+            sortOrder: ["Descending"],
+        });
+    });
+
     it("omits audio/subtitle track params when unselected, includes them when selected, and redacts api_key", () => {
         const client = new JellyfinClient("http://jellyfin:8096///", "user", "pass");
         const defaultUrl = client.buildVideoStreamUrl("abc123");
@@ -444,11 +553,13 @@ describe("JellyfinClient fixes", () => {
             assert.equal(streamText, "stream-ok:token-3");
             assert.equal(mock.getAuthCount(), 3);
 
-            // Verify audioTracks, subtitles, source videoBitrate, resolution, and default collection grouping
+            // Verify audioTracks, subtitles, source videoBitrate, resolution, Jellyfin SortName rules, and default collection grouping
             const items = await client.getLibraryItems("lib-1");
             assert.equal(items.length, 1);
             assert.equal(mock.getLastLibraryQuery().collapseBoxSetItems, "true");
             assert.equal(mock.getLastLibraryQuery().excludeItemTypes, undefined);
+            assert.equal(mock.getLastLibraryQuery().sortBy, "SortName,ProductionYear");
+            assert.equal(mock.getLastLibraryQuery().sortOrder, "Ascending");
             assert.equal(items[0].videoBitrate, 12500000);
             assert.equal(items[0].videoWidth, 1920);
             assert.equal(items[0].videoHeight, 1080);
@@ -491,21 +602,46 @@ describe("JellyfinClient fixes", () => {
             const subs = await client.getSubtitleStreams("no-streams");
             assert.deepEqual(subs, []);
 
-            // Verify seasons use their own Primary poster when present and fall back to Series Primary poster
+            // Verify seasons use Jellyfin's official TvShowsApi.getSeasons and fall back to Series Primary poster
             const seasons = await client.getTVShowSeasons("show-1");
             assert.equal(seasons.length, 2);
             assert.equal(seasons[0].thumbnailUrl, "/img/season-1?type=Primary&tag=s1tag&maxWidth=300&maxHeight=450");
             assert.equal(seasons[1].thumbnailUrl, "/img/show-1?type=Primary&tag=showtag&maxWidth=300&maxHeight=450");
+            assert.equal(
+                mock.getShowsRequests().some((r) => r.path === "/Shows/show-1/Seasons"),
+                true,
+            );
 
-            // Verify Collections (BoxSet) return poster URLs and item counts
+            // Verify fallback getSeasonEpisodes without seriesId passes Jellyfin episode sort order
+            const fallbackEps = await client.getSeasonEpisodes("season-1");
+            assert.equal(fallbackEps.length, 1);
+            assert.equal(mock.getLastFallbackSeasonQuery().sortBy, "ParentIndexNumber,IndexNumber,SortName");
+            assert.equal(mock.getLastFallbackSeasonQuery().sortOrder, "Ascending");
+
+            // Verify Collections (BoxSet) return poster URLs, item counts, and SortName sorting
             const collections = await client.getCollections();
             assert.equal(collections.length, 1);
             assert.equal(collections[0].name, "Dragon Ball Collection");
             assert.equal(collections[0].childCount, 15);
             assert.equal(collections[0].thumbnailUrl, "/img/col-1?type=Primary&tag=coltag1&maxWidth=300&maxHeight=450");
+            assert.equal(mock.getLastCollectionsListQuery().sortBy, "SortName,ProductionYear");
+            assert.equal(mock.getLastCollectionsListQuery().sortOrder, "Ascending");
 
-            // Verify getCollectionPlayableItems keeps movies and expands series episodes in order
+            // Verify getCollectionItems honors each collection's Jellyfin DisplayOrder metadata
+            await client.getCollectionItems("col-sortname");
+            assert.equal(mock.getCollectionQuery("col-sortname").sortBy, "SortName,ProductionYear");
+            assert.equal(mock.getCollectionQuery("col-sortname").sortOrder, "Ascending");
+
+            // Verify getCollectionPlayableItems respects DisplayOrder (PremiereDate) and expands series via TvShowsApi.getEpisodes
             const colPlayable = await client.getCollectionPlayableItems("col-1");
+            assert.equal(mock.getCollectionQuery("col-1").sortBy, "PremiereDate,ProductionYear,SortName");
+            assert.equal(mock.getCollectionQuery("col-1").sortOrder, "Ascending");
+            assert.equal(
+                mock.getShowsRequests().some(
+                    (r) => r.path === "/Shows/show-1/Episodes" && r.query.seasonId === "season-1",
+                ),
+                true,
+            );
             assert.equal(colPlayable.length, 2);
             assert.equal(colPlayable[0].itemId, "movie-1");
             assert.equal(colPlayable[0].name, "Broly");

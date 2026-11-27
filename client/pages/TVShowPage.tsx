@@ -116,24 +116,25 @@ function TVShowPage() {
   const handleSeasonClick = useCallback(
     (season: Season) => {
       navigate(`/season/${season.itemId}`, {
-        state: { showName },
+        state: { showName, showId },
       });
     },
-    [navigate, showName],
+    [navigate, showName, showId],
   );
 
   const handleQueueSeason = useCallback(
     async (season: Season) => {
       setQueueingTarget(season.itemId);
       try {
-        const res = await fetch(`/seasons/${season.itemId}/episodes`);
+        const query = showId ? `?seriesId=${encodeURIComponent(showId)}` : '';
+        const res = await fetch(`/seasons/${season.itemId}/episodes${query}`);
         if (!res.ok) throw new Error(`Failed to fetch season episodes: ${res.status}`);
         const episodes: ShowEpisodeResponse[] = await res.json();
         const seasonTitle = season.name || `Season ${season.index ?? ''}`.trim();
         addItems(
           episodes.map((ep) => ({
             itemId: ep.itemId,
-            name: formatEpisodeLabel({ ...ep, seasonIndex: season.index }, seasonTitle),
+            name: formatEpisodeLabel({ ...ep, seasonIndex: ep.seasonIndex ?? season.index }, seasonTitle),
             contextLabel: `${showName} · ${seasonTitle}`,
             thumbnailUrl: ep.thumbnailUrl,
             videoBitrate: ep.videoBitrate,
@@ -151,7 +152,7 @@ function TVShowPage() {
         setQueueingTarget(null);
       }
     },
-    [addItems, showName],
+    [addItems, showName, showId],
   );
 
   const handleQueueAllSeasons = async () => {
