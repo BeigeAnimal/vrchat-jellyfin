@@ -1,7 +1,8 @@
 services:
   vrchat-jellyfin:
-    build: .
-    image: vrchat-jellyfin:local
+    image: ghcr.io/beigeanimal/vrchat-jellyfin:latest
+    # Uncomment to build locally instead of pulling from GHCR:
+    # build: .
     container_name: vrchat-jellyfin
     restart: unless-stopped
     ports:

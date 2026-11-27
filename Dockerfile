@@ -1,6 +1,7 @@
 FROM node:22-alpine3.19
 
 LABEL org.opencontainers.image.title="vrchat-jellyfin"
+LABEL org.opencontainers.image.source="https://github.com/BeigeAnimal/vrchat-jellyfin"
 LABEL org.opencontainers.image.description="A Jellyfin client designed for VRChat (fork of orcachillin/vrchat-jellyfin)."
 LABEL org.opencontainers.image.licenses="MIT"
 LABEL org.opencontainers.image.authors="Garrett Keneau <gart@gart.sh>, orcachillin/vrchat-jellyfin contributors, BeigeAnimal, Google Gemini (AI contributor)"

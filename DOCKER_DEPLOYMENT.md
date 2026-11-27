@@ -24,13 +24,17 @@ This fork of [`orcachillin/vrchat-jellyfin`](https://github.com/orcachillin/vrch
 
 ## Deployment
 
+Prebuilt images are published automatically to `ghcr.io/beigeanimal/vrchat-jellyfin:latest` (and `:master`), so no local build is required.
+
 1. Copy `.env.example` to `.env` and fill in your values.
 2. Mount a persistent volume to `/data` (default `./data:/data` in `docker-compose.yml`) so minted capability links survive container recreates.
-3. Build and start the container:
+3. Pull and start the container:
 
 ```bash
-docker compose up -d --build
+docker compose up -d
 ```
+
+To update later, run `docker compose pull && docker compose up -d`. If you are developing locally and want to build from source instead, uncomment `build: .` in `docker-compose.yml` and run `docker compose up -d --build`.
 
 The service listens on port `4000` by default.
 

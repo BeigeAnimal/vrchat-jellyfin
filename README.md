@@ -4,6 +4,8 @@
 
 # vrchat-jellyfin (Fork)
 
+[![Docker](https://github.com/BeigeAnimal/vrchat-jellyfin/actions/workflows/docker-publish.yml/badge.svg)](https://github.com/BeigeAnimal/vrchat-jellyfin/actions/workflows/docker-publish.yml)
+
 A Jellyfin web client and capability-URL streaming proxy designed for VRChat, ChilloutVR, and Resonite.
 
 > [!NOTE]
@@ -25,7 +27,7 @@ A Jellyfin web client and capability-URL streaming proxy designed for VRChat, Ch
 >
 > ### Still aspirational
 >
-> Jellyfin cast / Chromecast-style remote control of the in-world player is **not** implemented. Seeking and splash/instruction streams are also open. Today's mint-and-paste flow is the practical workaround until cast exists.
+> Jellyfin cast / Chromecast-style remote control of the in-world player is **not** implemented, and splash/instruction streams are still open. Today's mint-and-paste flow is the practical workaround until cast exists.
 
 ## What's New in This Fork
 
@@ -55,14 +57,14 @@ Building on top of [`orcachillin/vrchat-jellyfin`](https://github.com/orcachilli
 
 ## Docker
 
-A `Dockerfile` and `docker-compose.yml` are included for deployment. See [DOCKER_DEPLOYMENT.md](./DOCKER_DEPLOYMENT.md) for full details.
+Prebuilt images are published automatically to GitHub Container Registry (`ghcr.io/beigeanimal/vrchat-jellyfin:latest` and `:master`) via GitHub Actions, so you don't need to build locally. See [DOCKER_DEPLOYMENT.md](./DOCKER_DEPLOYMENT.md) for full details.
 
 ### Running with Docker Compose (recommended)
 
 Create a `.env` file from [`.env.example`](./.env.example), then run:
 
 ```bash
-docker compose up -d --build
+docker compose up -d
 ```
 
 Example `docker-compose.yml`:
@@ -70,8 +72,7 @@ Example `docker-compose.yml`:
 ```yaml
 services:
   vrchat-jellyfin:
-    build: .
-    image: vrchat-jellyfin:local
+    image: ghcr.io/beigeanimal/vrchat-jellyfin:latest
     container_name: vrchat-jellyfin
     restart: unless-stopped
     ports:
@@ -89,7 +90,7 @@ services:
       - ./data:/data
 ```
 
-Docker CLI (after building `docker build -t vrchat-jellyfin:local .`):
+Docker CLI:
 
 ```bash
 docker run -d \
@@ -104,7 +105,7 @@ docker run -d \
   -e AUDIO_BITRATE=128000 \
   -e MAX_AUDIO_CHANNELS=2 \
   -e PROXY_STORE_PATH=/data/proxies.json \
-  vrchat-jellyfin:local
+  ghcr.io/beigeanimal/vrchat-jellyfin:latest
 ```
 
 > [!TIP]
@@ -186,8 +187,8 @@ media.example.com {
 - [x] Built-in WebUI password authentication
 - [ ] Support for the Jellyfin Cast API
 - [ ] Video stream generation (splash screen with instructions, etc.)
-- [x] Docker / GHCR workflow
-- [ ] Seeking (not sure if this is possible)
+- [x] Docker / GHCR (`ghcr.io/beigeanimal/vrchat-jellyfin:latest`)
+- [x] Seeking (supported via HLS streaming & byte-range Direct Play)
 
 ## Credits, Contributors & AI Use Disclosure
 
