@@ -2,5 +2,6 @@
 .github
 dist
 data
+docs/previews
 node_modules
 .env

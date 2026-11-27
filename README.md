@@ -29,6 +29,26 @@ A Jellyfin web client and capability-URL streaming proxy designed for VRChat, Ch
 >
 > Jellyfin cast / Chromecast-style remote control of the in-world player is **not** implemented, and splash/instruction streams are still open. Today's mint-and-paste flow is the practical workaround until cast exists.
 
+## Previews
+
+<p align="center">
+  <img src="./docs/previews/library.jpg" alt="Library" width="100%" /><br />
+  <em>Library</em>
+</p>
+
+<table>
+  <tr>
+    <td align="center" valign="top" width="50%">
+      <img src="./docs/previews/export.png" alt="Export" /><br />
+      <em>Export</em>
+    </td>
+    <td align="center" valign="top" width="50%">
+      <img src="./docs/previews/queue-export.jpg" alt="Queue Export" /><br />
+      <em>Queue Export</em>
+    </td>
+  </tr>
+</table>
+
 ## What's New in This Fork
 
 Building on top of [`orcachillin/vrchat-jellyfin`](https://github.com/orcachillin/vrchat-jellyfin) (`review/pr24-fixes`), this fork adds:
