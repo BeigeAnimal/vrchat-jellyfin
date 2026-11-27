@@ -32,8 +32,13 @@ A Jellyfin web client and capability-URL streaming proxy designed for VRChat, Ch
 ## Previews
 
 <p align="center">
-  <img src="./docs/previews/library.jpg" alt="Library" width="100%" /><br />
-  <em>Library</em>
+  <img src="./docs/previews/library.jpg" alt="Library (Anime)" width="100%" /><br />
+  <em>Library (Anime)</em>
+</p>
+
+<p align="center">
+  <img src="./docs/previews/library-movies.jpg" alt="Library (Movies)" width="100%" /><br />
+  <em>Library (Movies)</em>
 </p>
 
 <table>
