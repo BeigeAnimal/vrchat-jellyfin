@@ -1,16 +1,47 @@
 {
   "name": "vrchat-jellyfin",
   "version": "1.0.0",
-  "description": "",
+  "description": "A Jellyfin web client and capability-URL streaming proxy designed for VRChat (fork of orcachillin/vrchat-jellyfin)",
   "main": "dist/index.js",
   "scripts": {
     "test": "npx tsc && node --test test/*.test.js",
     "build": "npx tsc && npx vite build",
     "start": "node dist/index.js",
-    "start:docker": "nodemon dist/index.js"
+    "start:docker": "node dist/index.js",
+    "dev": "nodemon dist/index.js"
   },
-  "keywords": [],
-  "author": "",
+  "keywords": [
+    "vrchat",
+    "jellyfin",
+    "hls",
+    "streaming",
+    "chilloutvr",
+    "resonite"
+  ],
+  "author": "Garrett Keneau (gurrrrrrett3)",
+  "contributors": [
+    {
+      "name": "Garrett Keneau (gurrrrrrett3)",
+      "email": "gart@gart.sh"
+    },
+    {
+      "name": "Nova (orcachillin)",
+      "email": "nova@orcachill.in",
+      "url": "https://github.com/orcachillin/vrchat-jellyfin"
+    },
+    {
+      "name": "HeavyGee",
+      "url": "https://github.com/heavygee"
+    },
+    {
+      "name": "BeigeAnimal",
+      "url": "https://github.com/BeigeAnimal"
+    },
+    {
+      "name": "Google Gemini (AI contributor via Antigravity)",
+      "url": "https://gemini.google.com/"
+    }
+  ],
   "license": "MIT",
   "dependencies": {
     "@heroicons/react": "^2.2.0",
@@ -26,7 +57,6 @@
     "fluent-ffmpeg": "^2.1.2",
     "framer-motion": "^12.23.24",
     "http-proxy": "^1.18.1",
-    "node-fetch": "^2.7.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-router-dom": "^7.9.4"
@@ -38,7 +68,6 @@
     "@types/ffprobe-static": "^2.0.3",
     "@types/fluent-ffmpeg": "^2.1.24",
     "@types/http-proxy": "^1.17.14",
-    "@types/node-fetch": "^2.6.9",
     "@vitejs/plugin-react": "^5.0.4",
     "autoprefixer": "^10.4.21",
     "nodemon": "^3.1.3",

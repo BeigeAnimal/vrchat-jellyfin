@@ -3,3 +3,50 @@
 /* HeroUI theme sources — required because node_modules is ignored by Tailwind v4 auto-scan */
 @source "../node_modules/@heroui/theme/dist/**/*.{js,ts,jsx,tsx}";
 @custom-variant dark (&:is(.dark *));
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
+html,
+body {
+  overscroll-behavior-y: contain;
+  background-color: #111827;
+}
+
+/* Responsive fluid poster grid: scales smoothly from 2 cols on mobile up to 7 cols on 1440p+ */
+.poster-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 0.75rem;
+}
+
+@media (min-width: 640px) {
+  .poster-grid {
+    grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+    gap: 1rem;
+  }
+}
+
+@media (min-width: 1024px) {
+  .poster-grid {
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 1rem;
+  }
+}
+
+/* Off-screen poster cards skip layout/paint during fast scrolling without scrollbar jumping */
+.media-card {
+  content-visibility: auto;
+  contain: layout style paint;
+  contain-intrinsic-size: auto 220px auto 450px;
+}
+
+/* Keep large queues (up to 500 items) responsive while scrolling inside the Queue modal */
+.queue-row {
+  content-visibility: auto;
+  contain: layout style paint;
+  contain-intrinsic-size: auto 96px;
+}

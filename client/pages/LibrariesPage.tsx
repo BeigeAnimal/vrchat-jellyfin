@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { Card, CardBody, CardHeader, Button } from '@heroui/react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useNavigationType } from 'react-router-dom';
+import { getPageSnapshot, setPageSnapshot, useScrollMemory } from '../utils/pageCache';
 
 interface Library {
   itemId: string;
@@ -9,35 +10,51 @@ interface Library {
   thumbnailUrl: string | null;
 }
 
-const BROWSEABLE = new Set(['movies', 'tvshows']);
+const BROWSEABLE = new Set(['movies', 'tvshows', 'boxsets']);
 
 function libraryLabel(type: string): string {
   const t = (type || '').toLowerCase();
   if (t === 'movies') return 'movies';
   if (t === 'tvshows') return 'TV shows';
+  if (t === 'boxsets') return 'collections';
   return 'media';
 }
 
 function LibrariesPage() {
-  const [libraries, setLibraries] = useState<Library[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const navigate = useNavigate();
+  const navigationType = useNavigationType();
+  const initialSnap =
+    navigationType === 'POP' ? getPageSnapshot<Library[]>('libraries')?.data : undefined;
+
+  const [libraries, setLibraries] = useState<Library[]>(() => initialSnap || []);
+  const [loading, setLoading] = useState<boolean>(() => !initialSnap);
+  const [error, setError] = useState<string | null>(null);
+  const hydratedRef = useRef<boolean>(Boolean(initialSnap));
+
+  useScrollMemory('libraries', !loading);
 
   useEffect(() => {
+    if (hydratedRef.current) return;
     const fetchLibraries = async () => {
       try {
         const response = await fetch('/libraries');
         if (!response.ok) {
-          throw new Error(`Failed to fetch libraries: ${response.status}`);
+          const body = await response.json().catch(() => null);
+          const msg = body?.error || `Failed to fetch libraries (${response.status})`;
+          throw new Error(msg);
         }
         const data: Library[] = await response.json();
-        setLibraries(
-          data.filter((lib) => BROWSEABLE.has((lib.type || '').toLowerCase())),
-        );
+        const filtered = data.filter((lib) => BROWSEABLE.has((lib.type || '').toLowerCase()));
+        setLibraries(filtered);
+        hydratedRef.current = true;
+        setPageSnapshot('libraries', filtered);
       } catch (err) {
         console.error('Error fetching libraries:', err);
-        setError('Failed to load libraries. Please try again later.');
+        setError(
+          err instanceof Error && err.message
+            ? err.message
+            : 'Failed to load libraries. Please try again later.',
+        );
       } finally {
         setLoading(false);
       }
@@ -47,6 +64,10 @@ function LibrariesPage() {
   }, []);
 
   const handleLibraryClick = (library: Library) => {
+    if ((library.type || '').toLowerCase() === 'boxsets') {
+      navigate('/collections');
+      return;
+    }
     navigate(`/library/${library.itemId}`, {
       state: { libraryName: library.name, libraryType: library.type },
     });
@@ -54,9 +75,9 @@ function LibrariesPage() {
 
   if (loading) {
     return (
-      <div className="p-4 sm:p-8 max-w-6xl mx-auto">
+      <div className="p-4 sm:p-8 lg:px-10 max-w-[1860px] mx-auto">
         <h1 className="text-2xl sm:text-3xl font-bold mb-8">VRChat Jellyfin</h1>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6">
           {[1, 2, 3].map((i) => (
             <Card key={i} className="bg-gray-800 animate-pulse">
               <CardHeader>
@@ -75,7 +96,7 @@ function LibrariesPage() {
 
   if (error) {
     return (
-      <div className="p-4 sm:p-8 max-w-6xl mx-auto">
+      <div className="p-4 sm:p-8 lg:px-10 max-w-[1860px] mx-auto">
         <h1 className="text-2xl sm:text-3xl font-bold mb-8">VRChat Jellyfin</h1>
         <div className="text-red-400 text-center" role="alert">
           <p>{error}</p>
@@ -93,7 +114,7 @@ function LibrariesPage() {
 
   if (libraries.length === 0) {
     return (
-      <div className="p-4 sm:p-8 max-w-6xl mx-auto">
+      <div className="p-4 sm:p-8 lg:px-10 max-w-[1860px] mx-auto">
         <h1 className="text-2xl sm:text-3xl font-bold mb-8">VRChat Jellyfin</h1>
         <div className="text-center py-12 text-gray-400">
           <p>No movie or TV libraries found on this Jellyfin account.</p>
@@ -102,11 +123,24 @@ function LibrariesPage() {
     );
   }
 
+  const hasCollectionsLibrary = libraries.some(
+    (lib) => (lib.type || '').toLowerCase() === 'boxsets',
+  );
+
   return (
-    <div className="p-4 sm:p-8 max-w-6xl mx-auto">
-      <h1 className="text-2xl sm:text-3xl font-bold mb-2">VRChat Jellyfin</h1>
-      <p className="text-gray-400 mb-8">Pick a library, mint a stream URL, paste it into VRChat.</p>
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
+    <div className="p-4 sm:p-8 lg:px-10 max-w-[1860px] mx-auto">
+      <div className="flex flex-wrap items-center justify-between gap-4 mb-8">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-bold mb-2">VRChat Jellyfin</h1>
+          <p className="text-gray-400">Pick a library or collection, mint a stream URL, paste it into VRChat.</p>
+        </div>
+        {!hasCollectionsLibrary && (
+          <Button variant="flat" color="primary" onPress={() => navigate('/collections')}>
+            Browse Collections →
+          </Button>
+        )}
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6">
         {libraries.map((library) => (
           <Card
             key={library.itemId}
@@ -123,6 +157,8 @@ function LibrariesPage() {
                   <img
                     src={library.thumbnailUrl}
                     alt=""
+                    loading="lazy"
+                    decoding="async"
                     className="w-full h-full object-cover"
                     onError={(e) => {
                       (e.target as HTMLImageElement).style.display = 'none';

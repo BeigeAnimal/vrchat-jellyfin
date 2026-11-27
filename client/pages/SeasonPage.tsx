@@ -1,7 +1,10 @@
-import React, { useEffect, useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
+import { useParams, useNavigate, useLocation, useNavigationType } from 'react-router-dom';
 import { Card, CardBody, Button } from '@heroui/react';
-import SubtitleModal from '../components/SubtitleModal';
+import SubtitleModal, { AudioTrack, SubtitleTrack } from '../components/SubtitleModal';
+import PosterCard from '../components/PosterCard';
+import { useQueue } from '../context/QueueContext';
+import { getPageSnapshot, setPageSnapshot, useScrollMemory } from '../utils/pageCache';
 
 interface Episode {
   itemId: string;
@@ -9,46 +12,67 @@ interface Episode {
   index: number | null;
   thumbnailUrl: string | null;
   hasSubtitles: boolean;
-  subtitles: Array<{
-    index: number;
-    language: string;
-  }>;
+  subtitles: SubtitleTrack[];
+  audioTracks?: AudioTrack[];
+  videoBitrate?: number;
+  videoWidth?: number;
+  videoHeight?: number;
+}
+
+function formatEpisodeTitle(episode: Episode): string {
+  const prefix = episode.index != null ? `E${episode.index.toString().padStart(2, '0')}: ` : '';
+  return `${prefix}${episode.name || 'Unnamed Episode'}`;
 }
 
 function SeasonPage() {
   const { seasonId } = useParams();
   const navigate = useNavigate();
-  const [episodes, setEpisodes] = useState<Episode[]>([]);
-  const [seasonName, setSeasonName] = useState<string>('');
-  const [showName, setShowName] = useState<string>('');
-  const [loading, setLoading] = useState(true);
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  const navState = (location.state || {}) as { showName?: string };
+  const { addItem, addItems } = useQueue();
+
+  const cacheKey = `season:${seasonId || ''}`;
+  const initialSnap =
+    navigationType === 'POP'
+      ? getPageSnapshot<{ seasonName: string; episodes: Episode[] }>(cacheKey)?.data
+      : undefined;
+
+  const [episodes, setEpisodes] = useState<Episode[]>(() => initialSnap?.episodes || []);
+  const [seasonName, setSeasonName] = useState<string>(() => initialSnap?.seasonName || '');
+  const [loading, setLoading] = useState<boolean>(() => !initialSnap);
   const [error, setError] = useState<string | null>(null);
   const [subtitleModalOpen, setSubtitleModalOpen] = useState(false);
   const [selectedEpisode, setSelectedEpisode] = useState<Episode | null>(null);
+  const hydratedIdRef = useRef<string | null>(initialSnap ? (seasonId || '') : null);
+
+  useScrollMemory(cacheKey, !loading);
 
   useEffect(() => {
-    const fetchEpisodes = async () => {
-      if (!seasonId) return;
+    if (!seasonId) return;
+    if (hydratedIdRef.current === seasonId) return;
 
+    const fetchEpisodes = async () => {
       setLoading(true);
       setError(null);
 
       try {
-        // First get season details
         const seasonResponse = await fetch(`/items/${seasonId}/details`);
         if (!seasonResponse.ok) {
           throw new Error(`Failed to fetch season details: ${seasonResponse.status}`);
         }
         const seasonData = await seasonResponse.json();
-        setSeasonName(seasonData.name || `Season ${seasonData.index || 'Unknown'}`);
+        const resolvedName = seasonData.name || `Season ${seasonData.index || 'Unknown'}`;
+        setSeasonName(resolvedName);
 
-        // Then get episodes
         const episodesResponse = await fetch(`/seasons/${seasonId}/episodes`);
         if (!episodesResponse.ok) {
           throw new Error(`Failed to fetch episodes: ${episodesResponse.status}`);
         }
         const episodesData = await episodesResponse.json();
         setEpisodes(episodesData);
+        hydratedIdRef.current = seasonId;
+        setPageSnapshot(cacheKey, { seasonName: resolvedName, episodes: episodesData });
       } catch (err) {
         console.error('Error fetching episodes:', err);
         setError('Failed to load episodes. Please try again later.');
@@ -58,11 +82,48 @@ function SeasonPage() {
     };
 
     fetchEpisodes();
-  }, [seasonId]);
+  }, [seasonId, cacheKey]);
 
-  const handleEpisodeClick = async (episode: Episode) => {
+  const contextLabel = navState.showName ? `${navState.showName} · ${seasonName}` : seasonName;
+
+  const handleEpisodeClick = useCallback((episode: Episode) => {
     setSelectedEpisode(episode);
     setSubtitleModalOpen(true);
+  }, []);
+
+  const handleQueueEpisode = useCallback(
+    (episode: Episode) => {
+      addItem({
+        itemId: episode.itemId,
+        name: formatEpisodeTitle(episode),
+        contextLabel,
+        thumbnailUrl: episode.thumbnailUrl,
+        videoBitrate: episode.videoBitrate,
+        videoWidth: episode.videoWidth,
+        videoHeight: episode.videoHeight,
+        audioTracks: episode.audioTracks || [],
+        subtitles: episode.subtitles || [],
+      });
+    },
+    [addItem, contextLabel],
+  );
+
+  const handleQueueEntireSeason = () => {
+    if (episodes.length === 0) return;
+    addItems(
+      episodes.map((ep) => ({
+        itemId: ep.itemId,
+        name: formatEpisodeTitle(ep),
+        contextLabel,
+        thumbnailUrl: ep.thumbnailUrl,
+        videoBitrate: ep.videoBitrate,
+        videoWidth: ep.videoWidth,
+        videoHeight: ep.videoHeight,
+        audioTracks: ep.audioTracks || [],
+        subtitles: ep.subtitles || [],
+      })),
+      `Queued ${episodes.length} episode(s) from ${seasonName}`,
+    );
   };
 
   const handleBackClick = () => {
@@ -71,10 +132,10 @@ function SeasonPage() {
 
   if (loading) {
     return (
-      <div className="p-4 sm:p-8 max-w-7xl mx-auto">
+      <div className="p-4 sm:p-8 lg:px-10 max-w-[1860px] mx-auto">
         <h1 className="text-2xl sm:text-3xl font-bold mb-8">Loading...</h1>
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4">
-          {Array.from({ length: 20 }, (_, i) => (
+        <div className="poster-grid">
+          {Array.from({ length: 21 }, (_, i) => (
             <Card key={i} className="bg-gray-800 animate-pulse">
               <CardBody className="p-0">
                 <div className="aspect-[2/3] bg-gray-700" />
@@ -88,7 +149,7 @@ function SeasonPage() {
 
   if (error) {
     return (
-      <div className="p-4 sm:p-8 max-w-7xl mx-auto">
+      <div className="p-4 sm:p-8 lg:px-10 max-w-[1860px] mx-auto">
         <div className="mb-4">
           <Button onPress={handleBackClick} variant="ghost" className="mb-4">
             ← Back
@@ -110,56 +171,40 @@ function SeasonPage() {
   }
 
   return (
-    <div className="p-4 sm:p-8 max-w-7xl mx-auto">
+    <div className="p-4 sm:p-8 lg:px-10 max-w-[1860px] mx-auto">
       <div className="mb-8">
         <Button onPress={handleBackClick} variant="ghost" className="mb-4">
           ← Back
         </Button>
-        <h1 className="text-2xl sm:text-3xl font-bold mb-2">{seasonName}</h1>
-        <p className="text-gray-400">Select an episode</p>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h1 className="text-2xl sm:text-3xl font-bold mb-1">
+              {navState.showName ? `${navState.showName} — ${seasonName}` : seasonName}
+            </h1>
+            <p className="text-gray-400">Select an episode or add episodes to your queue</p>
+          </div>
+          {episodes.length > 0 && (
+            <Button color="primary" onPress={handleQueueEntireSeason}>
+              + Queue Entire Season ({episodes.length})
+            </Button>
+          )}
+        </div>
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4">
+      <div className="poster-grid">
         {episodes.map((episode) => (
-          <Card
+          <PosterCard
             key={episode.itemId}
-            isPressable
-            className="bg-gray-800 hover:bg-gray-700 transition-colors group"
-            onPress={() => handleEpisodeClick(episode)}
-          >
-            <CardBody className="p-0">
-              <div className="aspect-[2/3] bg-gray-700 rounded-t-lg overflow-hidden relative">
-                {episode.thumbnailUrl ? (
-                  <img
-                    src={episode.thumbnailUrl}
-                    alt={episode.name || `Episode ${episode.index}`}
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
-                    onError={(e) => {
-                      (e.target as HTMLImageElement).style.display = 'none';
-                    }}
-                  />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center text-gray-500">
-                    No Image
-                  </div>
-                )}
-
-                {/* Subtitle indicator */}
-                {episode.hasSubtitles && (
-                  <div className="absolute top-2 right-2 bg-blue-600 text-white text-xs px-2 py-1 rounded">
-                    CC
-                  </div>
-                )}
-              </div>
-
-              <div className="p-3">
-                <h3 className="font-medium text-sm line-clamp-2" title={episode.name || 'Unnamed'}>
-                  {episode.index && `E${episode.index.toString().padStart(2, '0')}: `}
-                  {episode.name || 'Unnamed Episode'}
-                </h3>
-              </div>
-            </CardBody>
-          </Card>
+            item={episode}
+            title={formatEpisodeTitle(episode)}
+            thumbnailUrl={episode.thumbnailUrl}
+            hasSubtitles={episode.hasSubtitles}
+            videoWidth={episode.videoWidth}
+            videoHeight={episode.videoHeight}
+            onOpen={handleEpisodeClick}
+            actionLabel="+ Queue"
+            onAction={handleQueueEpisode}
+          />
         ))}
       </div>
 
@@ -169,14 +214,18 @@ function SeasonPage() {
         </div>
       )}
 
-      {/* Subtitle Selection Modal */}
       {selectedEpisode && (
         <SubtitleModal
           isOpen={subtitleModalOpen}
           onClose={() => setSubtitleModalOpen(false)}
           itemId={selectedEpisode.itemId}
-          itemName={selectedEpisode.name || `Episode ${selectedEpisode.index || 'Unknown'}`}
+          itemName={formatEpisodeTitle(selectedEpisode)}
+          contextLabel={contextLabel}
+          videoBitrate={selectedEpisode.videoBitrate}
+          videoWidth={selectedEpisode.videoWidth}
+          videoHeight={selectedEpisode.videoHeight}
           subtitles={selectedEpisode.subtitles}
+          audioTracks={selectedEpisode.audioTracks}
         />
       )}
     </div>

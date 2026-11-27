@@ -1,24 +1,27 @@
-version: '3.8'
-
 services:
   vrchat-jellyfin:
-    image: ghcr.io/orcachillin/vrchat-jellyfin:master
+    build: .
+    image: vrchat-jellyfin:local
     container_name: vrchat-jellyfin
     restart: unless-stopped
     ports:
       - "4000:4000"
     environment:
       # Required Jellyfin connection settings
+      # On Unraid, use your Unraid LAN IP (e.g. http://192.168.1.50:8096) or
+      # Jellyfin's container name on a shared Docker network — NOT localhost.
       - JELLYFIN_HOST=${JELLYFIN_HOST:?}
       - JELLYFIN_USERNAME=${JELLYFIN_USERNAME:?}
       - JELLYFIN_PASSWORD=${JELLYFIN_PASSWORD:?}
-      
-      # Optional audio/video quality settings with defaults
-      - AUDIO_BITRATE=${AUDIO_BITRATE:-192000}
-      - VIDEO_BITRATE=${VIDEO_BITRATE:-5000000}
+
+      # Required WebUI password (5 wrong attempts = 10-minute lockout; only /v/* stream links stay public)
+      - WebUI_Pass=${WebUI_Pass:?}
+      # Set TRUST_PROXY=1 ONLY if running behind a trusted reverse proxy (Caddy/Traefik/Nginx)
+      # - TRUST_PROXY=1
+
+      # Optional audio quality settings with defaults (video bitrate & resolution are controlled in the WebUI)
+      - AUDIO_BITRATE=${AUDIO_BITRATE:-128000}
       - MAX_AUDIO_CHANNELS=${MAX_AUDIO_CHANNELS:-2}
-      - MAX_HEIGHT=${MAX_HEIGHT:-1080}
-      - MAX_WIDTH=${MAX_WIDTH:-1920}
 
       # Capability stream URLs
       - WEBSERVER_PORT=${WEBSERVER_PORT:-4000}
@@ -28,15 +31,16 @@ services:
       - JELLYFIN_AUTH_RETRY_MS=${JELLYFIN_AUTH_RETRY_MS:-5000}
     volumes:
       # Persist minted capability URLs across container recreates
+      # On Unraid, you can change ./data to /mnt/user/appdata/vrchat-jellyfin/data
       - ./data:/data
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:4000/healthz"]
+      test: ["CMD", "node", "-e", "require('net').connect(4000,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"]
       interval: 30s
       timeout: 10s
       retries: 3
       start_period: 40s
     labels:
-      # Note: For Traefik deployments, add these labels to protect the interface but not video streams:
+      # Note: For Traefik deployments, protect the interface & /img, but leave /v/* open for VRChat:
       # - "traefik.http.routers.vrchat-jellyfin.rule=Host(`your-domain.com`) && !PathPrefix(`/v/`)"
       # - "traefik.http.routers.vrchat-jellyfin.middlewares=auth@file,secureHeaders@file"
       # - "traefik.http.routers.vrchat-jellyfin-video.rule=Host(`your-domain.com`) && PathPrefix(`/v/`)"

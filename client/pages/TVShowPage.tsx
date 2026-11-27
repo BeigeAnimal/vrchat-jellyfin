@@ -1,6 +1,10 @@
-import React, { useEffect, useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
+import { useParams, useNavigate, useNavigationType } from 'react-router-dom';
 import { Card, CardBody, Button } from '@heroui/react';
+import { useQueue } from '../context/QueueContext';
+import { AudioTrack, SubtitleTrack } from '../utils/tracks';
+import PosterCard, { DubBadgePill, SubBadgePill } from '../components/PosterCard';
+import { getPageSnapshot, setPageSnapshot, useScrollMemory } from '../utils/pageCache';
 
 interface Season {
   itemId: string;
@@ -9,37 +13,95 @@ interface Season {
   thumbnailUrl: string | null;
 }
 
+interface ShowEpisodeResponse {
+  itemId: string;
+  name: string | null;
+  index: number | null;
+  seasonIndex?: number | null;
+  seasonName?: string | null;
+  thumbnailUrl: string | null;
+  videoBitrate?: number;
+  videoWidth?: number;
+  videoHeight?: number;
+  subtitles?: SubtitleTrack[];
+  audioTracks?: AudioTrack[];
+}
+
+function formatEpisodeLabel(ep: ShowEpisodeResponse, fallbackSeason?: string): string {
+  const sPrefix =
+    ep.seasonIndex != null ? `S${String(ep.seasonIndex).padStart(2, '0')}` : '';
+  const ePrefix = ep.index != null ? `E${String(ep.index).padStart(2, '0')}` : '';
+  const code = `${sPrefix}${ePrefix}`;
+  if (code) {
+    return `${code}: ${ep.name || 'Unnamed Episode'}`;
+  }
+  return fallbackSeason ? `${fallbackSeason} - ${ep.name || 'Unnamed Episode'}` : ep.name || 'Unnamed Episode';
+}
+
 function TVShowPage() {
   const { showId } = useParams();
   const navigate = useNavigate();
-  const [seasons, setSeasons] = useState<Season[]>([]);
-  const [showName, setShowName] = useState<string>('');
-  const [loading, setLoading] = useState(true);
+  const navigationType = useNavigationType();
+  const { addItems } = useQueue();
+
+  const cacheKey = `tvshow:${showId || ''}`;
+  const initialSnap =
+    navigationType === 'POP'
+      ? getPageSnapshot<{
+          showName: string;
+          hasEnglishDub: boolean;
+          isAnimeSubOnly: boolean;
+          seasons: Season[];
+        }>(cacheKey)?.data
+      : undefined;
+
+  const [seasons, setSeasons] = useState<Season[]>(() => initialSnap?.seasons || []);
+  const [showName, setShowName] = useState<string>(() => initialSnap?.showName || '');
+  const [hasEnglishDub, setHasEnglishDub] = useState<boolean>(() => Boolean(initialSnap?.hasEnglishDub));
+  const [isAnimeSubOnly, setIsAnimeSubOnly] = useState<boolean>(() =>
+    Boolean(initialSnap?.isAnimeSubOnly),
+  );
+  const [loading, setLoading] = useState<boolean>(() => !initialSnap);
+  const [queueingTarget, setQueueingTarget] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const hydratedIdRef = useRef<string | null>(initialSnap ? (showId || '') : null);
+
+  useScrollMemory(cacheKey, !loading);
 
   useEffect(() => {
-    const fetchSeasons = async () => {
-      if (!showId) return;
+    if (!showId) return;
+    if (hydratedIdRef.current === showId) return;
 
+    const fetchSeasons = async () => {
       setLoading(true);
       setError(null);
 
       try {
-        // First get show details
         const showResponse = await fetch(`/items/${showId}/details`);
         if (!showResponse.ok) {
           throw new Error(`Failed to fetch show details: ${showResponse.status}`);
         }
         const showData = await showResponse.json();
-        setShowName(showData.name || 'Unknown Show');
+        const resolvedName = showData.name || 'Unknown Show';
+        const resolvedDub = Boolean(showData.hasEnglishDub);
+        const resolvedSubOnly = Boolean(showData.isAnimeSubOnly);
+        setShowName(resolvedName);
+        setHasEnglishDub(resolvedDub);
+        setIsAnimeSubOnly(resolvedSubOnly);
 
-        // Then get seasons
         const seasonsResponse = await fetch(`/tvshows/${showId}/seasons`);
         if (!seasonsResponse.ok) {
           throw new Error(`Failed to fetch seasons: ${seasonsResponse.status}`);
         }
         const seasonsData = await seasonsResponse.json();
         setSeasons(seasonsData);
+        hydratedIdRef.current = showId;
+        setPageSnapshot(cacheKey, {
+          showName: resolvedName,
+          hasEnglishDub: resolvedDub,
+          isAnimeSubOnly: resolvedSubOnly,
+          seasons: seasonsData,
+        });
       } catch (err) {
         console.error('Error fetching seasons:', err);
         setError('Failed to load seasons. Please try again later.');
@@ -49,10 +111,76 @@ function TVShowPage() {
     };
 
     fetchSeasons();
-  }, [showId]);
+  }, [showId, cacheKey]);
 
-  const handleSeasonClick = (season: Season) => {
-    navigate(`/season/${season.itemId}`);
+  const handleSeasonClick = useCallback(
+    (season: Season) => {
+      navigate(`/season/${season.itemId}`, {
+        state: { showName },
+      });
+    },
+    [navigate, showName],
+  );
+
+  const handleQueueSeason = useCallback(
+    async (season: Season) => {
+      setQueueingTarget(season.itemId);
+      try {
+        const res = await fetch(`/seasons/${season.itemId}/episodes`);
+        if (!res.ok) throw new Error(`Failed to fetch season episodes: ${res.status}`);
+        const episodes: ShowEpisodeResponse[] = await res.json();
+        const seasonTitle = season.name || `Season ${season.index ?? ''}`.trim();
+        addItems(
+          episodes.map((ep) => ({
+            itemId: ep.itemId,
+            name: formatEpisodeLabel({ ...ep, seasonIndex: season.index }, seasonTitle),
+            contextLabel: `${showName} · ${seasonTitle}`,
+            thumbnailUrl: ep.thumbnailUrl,
+            videoBitrate: ep.videoBitrate,
+            videoWidth: ep.videoWidth,
+            videoHeight: ep.videoHeight,
+            audioTracks: ep.audioTracks || [],
+            subtitles: ep.subtitles || [],
+          })),
+          `Queued ${episodes.length} episode(s) from ${seasonTitle}`,
+        );
+      } catch (err) {
+        console.error('Error queueing season:', err);
+        setError('Failed to queue season episodes.');
+      } finally {
+        setQueueingTarget(null);
+      }
+    },
+    [addItems, showName],
+  );
+
+  const handleQueueAllSeasons = async () => {
+    if (!showId) return;
+    setQueueingTarget('__all__');
+    try {
+      const res = await fetch(`/tvshows/${showId}/episodes`);
+      if (!res.ok) throw new Error(`Failed to fetch show episodes: ${res.status}`);
+      const episodes: ShowEpisodeResponse[] = await res.json();
+      addItems(
+        episodes.map((ep) => ({
+          itemId: ep.itemId,
+          name: formatEpisodeLabel(ep, ep.seasonName || undefined),
+          contextLabel: ep.seasonName ? `${showName} · ${ep.seasonName}` : showName,
+          thumbnailUrl: ep.thumbnailUrl,
+          videoBitrate: ep.videoBitrate,
+          videoWidth: ep.videoWidth,
+          videoHeight: ep.videoHeight,
+          audioTracks: ep.audioTracks || [],
+          subtitles: ep.subtitles || [],
+        })),
+        `Queued all ${episodes.length} episode(s) of ${showName}`,
+      );
+    } catch (err) {
+      console.error('Error queueing all seasons:', err);
+      setError('Failed to queue all seasons.');
+    } finally {
+      setQueueingTarget(null);
+    }
   };
 
   const handleBackClick = () => {
@@ -61,14 +189,13 @@ function TVShowPage() {
 
   if (loading) {
     return (
-      <div className="p-4 sm:p-8 max-w-6xl mx-auto">
+      <div className="p-4 sm:p-8 lg:px-10 max-w-[1860px] mx-auto">
         <h1 className="text-2xl sm:text-3xl font-bold mb-8">Loading...</h1>
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
-          {Array.from({ length: 6 }, (_, i) => (
+        <div className="poster-grid">
+          {Array.from({ length: 14 }, (_, i) => (
             <Card key={i} className="bg-gray-800 animate-pulse">
-              <CardBody className="aspect-video">
-                <div className="h-6 bg-gray-700 rounded w-3/4 mb-2" />
-                <div className="h-4 bg-gray-700 rounded w-1/2" />
+              <CardBody className="p-0">
+                <div className="aspect-[2/3] bg-gray-700" />
               </CardBody>
             </Card>
           ))}
@@ -77,9 +204,9 @@ function TVShowPage() {
     );
   }
 
-  if (error) {
+  if (error && seasons.length === 0) {
     return (
-      <div className="p-4 sm:p-8 max-w-6xl mx-auto">
+      <div className="p-4 sm:p-8 lg:px-10 max-w-[1860px] mx-auto">
         <div className="mb-4">
           <Button onPress={handleBackClick} variant="ghost" className="mb-4">
             ← Back
@@ -101,47 +228,52 @@ function TVShowPage() {
   }
 
   return (
-    <div className="p-4 sm:p-8 max-w-6xl mx-auto">
+    <div className="p-4 sm:p-8 lg:px-10 max-w-[1860px] mx-auto">
       <div className="mb-8">
         <Button onPress={handleBackClick} variant="ghost" className="mb-4">
           ← Back
         </Button>
-        <h1 className="text-2xl sm:text-3xl font-bold mb-2">{showName}</h1>
-        <p className="text-gray-400">Select a season</p>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-2.5 flex-wrap mb-1">
+              <h1 className="text-2xl sm:text-3xl font-bold">{showName}</h1>
+              {hasEnglishDub ? <DubBadgePill /> : isAnimeSubOnly ? <SubBadgePill /> : null}
+            </div>
+            <p className="text-gray-400">Select a season or queue seasons to watch back-to-back</p>
+          </div>
+          {seasons.length > 0 && (
+            <Button
+              color="primary"
+              isLoading={queueingTarget === '__all__'}
+              isDisabled={queueingTarget !== null}
+              onPress={handleQueueAllSeasons}
+            >
+              + Queue All Seasons
+            </Button>
+          )}
+        </div>
+        {error && (
+          <p className="text-sm text-red-400 mt-2" role="alert">{error}</p>
+        )}
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
-        {seasons.map((season) => (
-          <Card
-            key={season.itemId}
-            isPressable
-            className="bg-gray-800 hover:bg-gray-700 transition-colors"
-            onPress={() => handleSeasonClick(season)}
-          >
-            <CardBody>
-              <div className="aspect-video bg-gray-700 rounded mb-4 overflow-hidden">
-                {season.thumbnailUrl ? (
-                  <img
-                    src={season.thumbnailUrl}
-                    alt={season.name || `Season ${season.index}`}
-                    className="w-full h-full object-cover"
-                    onError={(e) => {
-                      (e.target as HTMLImageElement).style.display = 'none';
-                    }}
-                  />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center text-gray-500">
-                    No Image
-                  </div>
-                )}
-              </div>
-
-              <h3 className="font-semibold text-lg">
-                {season.name || `Season ${season.index || 'Unknown'}`}
-              </h3>
-            </CardBody>
-          </Card>
-        ))}
+      <div className="poster-grid">
+        {seasons.map((season) => {
+          const seasonTitle = season.name || `Season ${season.index || 'Unknown'}`;
+          return (
+            <PosterCard
+              key={season.itemId}
+              item={season}
+              title={seasonTitle}
+              thumbnailUrl={season.thumbnailUrl}
+              emptyPosterLabel="No Poster"
+              onOpen={handleSeasonClick}
+              actionLabel={queueingTarget === season.itemId ? 'Queueing...' : '+ Queue Season'}
+              actionDisabled={queueingTarget !== null}
+              onAction={handleQueueSeason}
+            />
+          );
+        })}
       </div>
 
       {seasons.length === 0 && (

@@ -23,6 +23,8 @@ export default class Proxy {
 export interface ProxyOptions {
     audioBitrate?: number;
     videoBitrate?: number;
+    maxWidth?: number;
+    maxHeight?: number;
     height?: number;
     width?: number;
     audioChannels?: number;
@@ -30,6 +32,15 @@ export interface ProxyOptions {
     audioStreamIndex?: number;
     subtitleStreamIndex?: number;
     subtitleMethod?: SubtitleMethod;
+    mediaSourceId?: string;
+    playSessionId?: string;
+    directPlay?: boolean;
+    segmentContainer?: "ts" | "mp4";
+    segmentLength?: number;
+    /** Forces consistent H.264/AAC 48kHz stereo across stitched queue episodes so AVPro transitions cleanly. */
+    uniformTranscode?: boolean;
+    /** Episode-constant HLS query params factored out of compacted segment URIs. */
+    hlsBaseParams?: Record<string, string>;
 }
 
 export enum SubtitleMethod {

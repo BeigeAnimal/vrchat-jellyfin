@@ -1,8 +1,17 @@
-import React, { useEffect, useState, useCallback } from 'react';
-import { useParams, useNavigate, useLocation } from 'react-router-dom';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
+import { useParams, useNavigate, useLocation, useNavigationType } from 'react-router-dom';
 import { Input, Card, CardBody, Button } from '@heroui/react';
 import { MagnifyingGlassIcon, XMarkIcon } from '@heroicons/react/24/outline';
-import SubtitleModal from '../components/SubtitleModal';
+import SubtitleModal, { AudioTrack, SubtitleTrack } from '../components/SubtitleModal';
+import PosterCard from '../components/PosterCard';
+import GenreFilterBar, { GenreOption } from '../components/GenreFilterBar';
+import { useQueue } from '../context/QueueContext';
+import {
+  clearPageSnapshot,
+  getPageSnapshot,
+  setPageSnapshot,
+  useScrollMemory,
+} from '../utils/pageCache';
 
 interface LibraryItem {
   itemId: string;
@@ -10,31 +19,94 @@ interface LibraryItem {
   type: string;
   thumbnailUrl: string | null;
   hasSubtitles: boolean;
-  subtitles: Array<{
-    index: number;
-    language: string;
-  }>;
+  hasEnglishDub?: boolean;
+  isAnimeSubOnly?: boolean;
+  subtitles: SubtitleTrack[];
+  audioTracks?: AudioTrack[];
+  videoBitrate?: number;
+  videoWidth?: number;
+  videoHeight?: number;
 }
 
-const PAGE_SIZE = 50;
+interface LibraryCacheData {
+  items: LibraryItem[];
+  offset: number;
+  hasMore: boolean;
+  searchQuery: string;
+  libraryType: 'Movies' | 'TvShows' | null;
+  groupCollections: boolean;
+  genres: GenreOption[];
+  selectedGenreIds: string[];
+}
+
+const PAGE_SIZE = 70;
+const GROUP_COLLECTIONS_STORAGE_KEY = 'vrchat-jellyfin-group-collections-v1';
+
+function loadGroupCollectionsPref(): boolean {
+  try {
+    const raw = localStorage.getItem(GROUP_COLLECTIONS_STORAGE_KEY);
+    if (raw === 'false') return false;
+    return true; // ON by default
+  } catch {
+    return true;
+  }
+}
 
 function LibraryPage() {
   const { libraryId } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
+  const navigationType = useNavigationType();
   const navState = (location.state || {}) as { libraryType?: string; libraryName?: string };
 
-  const [items, setItems] = useState<LibraryItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const cacheKey = `library:${libraryId || ''}`;
+  const initialGroupPref = loadGroupCollectionsPref();
+  const initialSnap =
+    navigationType === 'POP' ? getPageSnapshot<LibraryCacheData>(cacheKey)?.data : undefined;
+  const canHydrateInitial = Boolean(
+    initialSnap && initialSnap.groupCollections === initialGroupPref,
+  );
+
+  const [groupCollections, setGroupCollections] = useState<boolean>(initialGroupPref);
+  const [items, setItems] = useState<LibraryItem[]>(() =>
+    canHydrateInitial ? initialSnap!.items : [],
+  );
+  const [loading, setLoading] = useState<boolean>(() => !canHydrateInitial);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState<string>(() =>
+    canHydrateInitial ? initialSnap!.searchQuery : '',
+  );
   const [isSearching, setIsSearching] = useState(false);
-  const [hasMore, setHasMore] = useState(false);
-  const [offset, setOffset] = useState(0);
-  const [libraryType, setLibraryType] = useState<'Movies' | 'TvShows' | null>(null);
+  const [hasMore, setHasMore] = useState<boolean>(() =>
+    canHydrateInitial ? initialSnap!.hasMore : false,
+  );
+  const [offset, setOffset] = useState<number>(() =>
+    canHydrateInitial ? initialSnap!.offset : 0,
+  );
+  const [libraryType, setLibraryType] = useState<'Movies' | 'TvShows' | null>(() =>
+    canHydrateInitial ? initialSnap!.libraryType : null,
+  );
+  const [genres, setGenres] = useState<GenreOption[]>(() =>
+    canHydrateInitial ? initialSnap!.genres || [] : [],
+  );
+  const [selectedGenreIds, setSelectedGenreIds] = useState<string[]>(() =>
+    canHydrateInitial ? initialSnap!.selectedGenreIds || [] : [],
+  );
   const [subtitleModalOpen, setSubtitleModalOpen] = useState(false);
   const [selectedItem, setSelectedItem] = useState<LibraryItem | null>(null);
+  const [queueingBoxSetId, setQueueingBoxSetId] = useState<string | null>(null);
+  const { addItem, addItems } = useQueue();
+
+  const loadingMoreRef = useRef(false);
+  const fetchSeqRef = useRef(0);
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const hydratedLibraryRef = useRef<string | null>(canHydrateInitial ? (libraryId || '') : null);
+  const prevSearchRef = useRef<string>(searchQuery);
+  const prevGroupRef = useRef<boolean>(groupCollections);
+  const prevGenreKeyRef = useRef<string>(selectedGenreIds.join(','));
+
+  useScrollMemory(cacheKey, !loading);
 
   const resolveLibraryType = (rows: LibraryItem[], hinted?: string) => {
     const hint = (hinted || '').toLowerCase();
@@ -45,14 +117,25 @@ function LibraryPage() {
   };
 
   const fetchPage = useCallback(
-    async (query: string, pageOffset: number, append: boolean) => {
+    async (
+      query: string,
+      pageOffset: number,
+      append: boolean,
+      groupIntoCollections: boolean,
+      activeGenreIds: string[],
+    ) => {
       if (!libraryId) return;
+      const seq = ++fetchSeqRef.current;
 
       const params = new URLSearchParams();
       params.set('limit', String(PAGE_SIZE));
       params.set('offset', String(pageOffset));
+      params.set('groupCollections', groupIntoCollections ? 'true' : 'false');
       if (query.trim()) {
         params.append('search', query.trim());
+      }
+      if (activeGenreIds.length > 0) {
+        params.set('genreIds', activeGenreIds.join(','));
       }
 
       const response = await fetch(`/libraries/${libraryId}/items?${params}`);
@@ -60,6 +143,7 @@ function LibraryPage() {
         throw new Error(`Failed to fetch items: ${response.status}`);
       }
       const data: LibraryItem[] = await response.json();
+      if (seq !== fetchSeqRef.current) return;
 
       setItems((prev) => (append ? [...prev, ...data] : data));
       setHasMore(data.length >= PAGE_SIZE);
@@ -69,31 +153,68 @@ function LibraryPage() {
     [libraryId, navState.libraryType],
   );
 
+  // Keep in-memory snapshot in sync so Back navigation restores loaded pages immediately
+  useEffect(() => {
+    if (loading || !libraryId) return;
+    setPageSnapshot<LibraryCacheData>(cacheKey, {
+      items,
+      offset,
+      hasMore,
+      searchQuery,
+      libraryType,
+      groupCollections,
+      genres,
+      selectedGenreIds,
+    });
+  }, [
+    cacheKey,
+    libraryId,
+    loading,
+    items,
+    offset,
+    hasMore,
+    searchQuery,
+    libraryType,
+    groupCollections,
+    genres,
+    selectedGenreIds,
+  ]);
+
   const debouncedSearch = useCallback(
-    debounce(async (query: string) => {
+    debounce(async (query: string, groupIntoCollections: boolean, activeGenreIds: string[]) => {
       setIsSearching(true);
       setError(null);
       try {
-        await fetchPage(query, 0, false);
+        await fetchPage(query, 0, false, groupIntoCollections, activeGenreIds);
       } catch (err) {
         console.error('Error searching items:', err);
         setError('Failed to search items');
       } finally {
         setIsSearching(false);
       }
-    }, 300),
+    }, 250),
     [fetchPage],
   );
 
   useEffect(() => {
-    const fetchInitialItems = async () => {
-      if (!libraryId) return;
+    if (!libraryId) return;
+    if (hydratedLibraryRef.current === libraryId) {
+      return;
+    }
 
+    const fetchInitialItems = async () => {
       setLoading(true);
       setError(null);
-
       try {
-        await fetchPage('', 0, false);
+        const [genresRes] = await Promise.all([
+          fetch(`/libraries/${libraryId}/genres`).catch(() => null),
+          fetchPage('', 0, false, groupCollections, []),
+        ]);
+        if (genresRes && genresRes.ok) {
+          const genresData: GenreOption[] = await genresRes.json();
+          setGenres(genresData);
+        }
+        hydratedLibraryRef.current = libraryId;
       } catch (err) {
         console.error('Error fetching library items:', err);
         setError('Failed to load library items. Please try again later.');
@@ -103,13 +224,39 @@ function LibraryPage() {
     };
 
     fetchInitialItems();
-  }, [libraryId, fetchPage]);
+  }, [libraryId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
+    if (searchQuery === prevSearchRef.current) return;
+    prevSearchRef.current = searchQuery;
     if (!loading) {
-      debouncedSearch(searchQuery);
+      debouncedSearch(searchQuery, groupCollections, selectedGenreIds);
     }
-  }, [searchQuery]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [searchQuery, groupCollections, selectedGenreIds, loading, debouncedSearch]);
+
+  const genreKey = selectedGenreIds.join(',');
+
+  useEffect(() => {
+    if (groupCollections === prevGroupRef.current && genreKey === prevGenreKeyRef.current) return;
+    prevGroupRef.current = groupCollections;
+    prevGenreKeyRef.current = genreKey;
+    clearPageSnapshot(cacheKey);
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+
+    const reload = async () => {
+      setIsSearching(true);
+      setError(null);
+      try {
+        await fetchPage(searchQuery, 0, false, groupCollections, selectedGenreIds);
+      } catch (err) {
+        console.error('Error reloading library items:', err);
+        setError('Failed to reload library items.');
+      } finally {
+        setIsSearching(false);
+      }
+    };
+    void reload();
+  }, [groupCollections, genreKey, selectedGenreIds, cacheKey, fetchPage, searchQuery]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -123,50 +270,169 @@ function LibraryPage() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const handleLoadMore = async () => {
+  const handleLoadMore = useCallback(async () => {
+    if (loadingMoreRef.current || !hasMore) return;
+    loadingMoreRef.current = true;
     setLoadingMore(true);
     setError(null);
     try {
-      await fetchPage(searchQuery, offset, true);
+      await fetchPage(searchQuery, offset, true, groupCollections, selectedGenreIds);
     } catch (err) {
       console.error('Error loading more items:', err);
       setError('Failed to load more items');
     } finally {
+      loadingMoreRef.current = false;
       setLoadingMore(false);
     }
-  };
+  }, [fetchPage, hasMore, offset, searchQuery, groupCollections, selectedGenreIds]);
 
-  const handleItemClick = (item: LibraryItem) => {
-    if (libraryType === 'TvShows' || item.type === 'Series') {
-      navigate(`/tvshow/${item.itemId}`);
-    } else {
-      setSelectedItem(item);
-      setSubtitleModalOpen(true);
-    }
-  };
+  // Pre-fetch next page smoothly before the user hits the bottom of the grid
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el || !hasMore || loading || isSearching) return;
+    if (typeof IntersectionObserver === 'undefined') return;
 
-  const clearSearch = () => {
-    setSearchQuery('');
-  };
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          void handleLoadMore();
+        }
+      },
+      { rootMargin: '600px 0px' },
+    );
 
-  const getSearchStatusText = () => {
-    if (isSearching) return 'Searching...';
-    if (searchQuery.trim()) {
-      return `Showing ${items.length} ${items.length === 1 ? 'result' : 'results'} — press Esc or clear to reset`;
-    }
-    return 'Tip: press / to focus search';
-  };
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasMore, loading, isSearching, handleLoadMore]);
 
   const title =
     navState.libraryName ||
     (libraryType === 'Movies' ? 'Movies' : libraryType === 'TvShows' ? 'TV Shows' : 'Library');
 
+  const handleToggleGroupCollections = () => {
+    const next = !groupCollections;
+    setGroupCollections(next);
+    try {
+      localStorage.setItem(GROUP_COLLECTIONS_STORAGE_KEY, String(next));
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const handleItemClick = useCallback(
+    (item: LibraryItem) => {
+      if (item.type === 'BoxSet') {
+        navigate(`/collections/${item.itemId}`, {
+          state: { collectionName: item.name || 'Collection', backLabel: title },
+        });
+      } else if (libraryType === 'TvShows' || item.type === 'Series') {
+        navigate(`/tvshow/${item.itemId}`);
+      } else {
+        setSelectedItem(item);
+        setSubtitleModalOpen(true);
+      }
+    },
+    [libraryType, navigate, title],
+  );
+
+  const handleQueueBoxSet = useCallback(
+    async (item: LibraryItem) => {
+      const colName = item.name || 'Collection';
+      setQueueingBoxSetId(item.itemId);
+      setError(null);
+      try {
+        const res = await fetch(`/api/collections/${item.itemId}/playable`);
+        if (!res.ok) throw new Error(`Failed to fetch collection items: ${res.status}`);
+        const playable: Array<{
+          itemId: string;
+          name: string;
+          contextLabel?: string;
+          thumbnailUrl: string | null;
+          videoBitrate?: number;
+          videoWidth?: number;
+          videoHeight?: number;
+          audioTracks?: AudioTrack[];
+          subtitles?: SubtitleTrack[];
+        }> = await res.json();
+        if (playable.length === 0) return;
+        addItems(
+          playable.map((entry) => ({
+            itemId: entry.itemId,
+            name: entry.name,
+            contextLabel: entry.contextLabel ? `${colName} · ${entry.contextLabel}` : colName,
+            thumbnailUrl: entry.thumbnailUrl,
+            videoBitrate: entry.videoBitrate,
+            videoWidth: entry.videoWidth,
+            videoHeight: entry.videoHeight,
+            audioTracks: entry.audioTracks || [],
+            subtitles: entry.subtitles || [],
+          })),
+          `Queued ${playable.length} item(s) from ${colName}`,
+        );
+      } catch (err) {
+        console.error('Error queueing collection:', err);
+        setError(`Failed to queue "${colName}".`);
+      } finally {
+        setQueueingBoxSetId(null);
+      }
+    },
+    [addItems],
+  );
+
+  const handleQueueSingle = useCallback(
+    (item: LibraryItem) => {
+      addItem({
+        itemId: item.itemId,
+        name: item.name || 'Unnamed',
+        contextLabel: title,
+        thumbnailUrl: item.thumbnailUrl,
+        videoBitrate: item.videoBitrate,
+        videoWidth: item.videoWidth,
+        videoHeight: item.videoHeight,
+        audioTracks: item.audioTracks,
+        subtitles: item.subtitles,
+      });
+    },
+    [addItem, title],
+  );
+
+  const handleToggleGenre = useCallback((genreId: string) => {
+    setSelectedGenreIds((prev) =>
+      prev.includes(genreId) ? prev.filter((id) => id !== genreId) : [...prev, genreId],
+    );
+  }, []);
+
+  const handleClearGenres = useCallback(() => {
+    setSelectedGenreIds([]);
+  }, []);
+
+  const clearSearch = () => {
+    setSearchQuery('');
+  };
+
+  const clearAllFilters = () => {
+    setSearchQuery('');
+    setSelectedGenreIds([]);
+  };
+
+  const getSearchStatusText = () => {
+    if (isSearching) return 'Updating...';
+    if (searchQuery.trim() || selectedGenreIds.length > 0) {
+      const activeNames = selectedGenreIds
+        .map((id) => genres.find((g) => g.id === id)?.name)
+        .filter(Boolean);
+      const genreSuffix = activeNames.length > 0 ? ` in ${activeNames.join(', ')}` : '';
+      return `Showing ${items.length} ${items.length === 1 ? 'result' : 'results'}${genreSuffix}`;
+    }
+    return 'Tip: press / to focus search';
+  };
+
   if (loading) {
     return (
-      <div className="p-4 sm:p-8 max-w-7xl mx-auto">
+      <div className="p-4 sm:p-8 lg:px-10 max-w-[1860px] mx-auto">
         <h1 className="text-2xl sm:text-3xl font-bold mb-8">{title}</h1>
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4">
-          {Array.from({ length: 20 }, (_, i) => (
+        <div className="poster-grid">
+          {Array.from({ length: 21 }, (_, i) => (
             <Card key={i} className="bg-gray-800 animate-pulse">
               <CardBody className="p-0">
                 <div className="aspect-[2/3] bg-gray-700" />
@@ -180,7 +446,7 @@ function LibraryPage() {
 
   if (error && items.length === 0) {
     return (
-      <div className="p-4 sm:p-8 max-w-7xl mx-auto">
+      <div className="p-4 sm:p-8 lg:px-10 max-w-[1860px] mx-auto">
         <h1 className="text-2xl sm:text-3xl font-bold mb-8">{title}</h1>
         <div className="text-red-400 text-center" role="alert">
           <p>{error}</p>
@@ -193,108 +459,141 @@ function LibraryPage() {
   }
 
   return (
-    <div className="p-4 sm:p-8 max-w-7xl mx-auto">
+    <div className="p-4 sm:p-8 lg:px-10 max-w-[1860px] mx-auto">
       <div className="mb-6 sm:mb-8">
         <Button variant="ghost" className="mb-4" onPress={() => navigate('/')}>
           ← Libraries
         </Button>
         <h1 className="text-2xl sm:text-3xl font-bold mb-4">{title}</h1>
 
-        <div className="max-w-md mb-2">
-          <Input
-            type="search"
-            aria-label="Search library"
-            placeholder={`Search ${libraryType === 'Movies' ? 'movies' : 'TV shows'}...`}
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') clearSearch();
-            }}
-            startContent={<MagnifyingGlassIcon className="w-4 h-4" />}
-            endContent={
-              searchQuery ? (
-                <Button
-                  isIconOnly
-                  variant="light"
-                  size="sm"
-                  aria-label="Clear search"
-                  onPress={clearSearch}
-                  className="text-gray-400 hover:text-white"
-                >
-                  <XMarkIcon className="w-4 h-4" />
-                </Button>
-              ) : null
-            }
+        <div className="flex flex-wrap items-start sm:items-center gap-3 sm:gap-4 mb-2">
+          <div className="w-full sm:w-96 max-w-md">
+            <Input
+              type="search"
+              aria-label="Search library"
+              placeholder={`Search ${libraryType === 'Movies' ? 'movies' : 'TV shows'}...`}
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') clearSearch();
+              }}
+              startContent={<MagnifyingGlassIcon className="w-4 h-4" />}
+              endContent={
+                searchQuery ? (
+                  <Button
+                    isIconOnly
+                    variant="light"
+                    size="sm"
+                    aria-label="Clear search"
+                    onPress={clearSearch}
+                    className="text-gray-400 hover:text-white"
+                  >
+                    <XMarkIcon className="w-4 h-4" />
+                  </Button>
+                ) : null
+              }
+            />
+          </div>
+
+          <GenreFilterBar
+            genres={genres}
+            selectedIds={selectedGenreIds}
+            disabled={isSearching}
+            onToggle={handleToggleGenre}
+            onClear={handleClearGenres}
           />
-          <p className="text-sm text-gray-400 mt-2">{getSearchStatusText()}</p>
-          {error && (
-            <p className="text-sm text-red-400 mt-1" role="alert">{error}</p>
+
+          <label className="inline-flex items-center gap-2.5 text-sm text-gray-200 select-none cursor-pointer bg-gray-800/90 border border-gray-700 hover:border-gray-600 px-3 py-2 rounded-lg transition-colors">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={groupCollections}
+              disabled={isSearching}
+              onClick={handleToggleGroupCollections}
+              className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
+                groupCollections ? 'bg-blue-600' : 'bg-gray-600'
+              }`}
+            >
+              <span
+                className={`inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
+                  groupCollections ? 'translate-x-[18px]' : 'translate-x-[4px]'
+                }`}
+              />
+            </button>
+            <span className="text-xs sm:text-sm font-medium whitespace-nowrap">
+              Group into collections
+            </span>
+          </label>
+        </div>
+
+        <div className="flex items-center gap-3 mt-1">
+          <p className="text-sm text-gray-400">{getSearchStatusText()}</p>
+          {(searchQuery.trim() || selectedGenreIds.length > 0) && (
+            <button
+              type="button"
+              onClick={clearAllFilters}
+              className="text-xs text-blue-400 hover:text-blue-300 underline cursor-pointer"
+            >
+              Clear filters
+            </button>
           )}
         </div>
+        {error && (
+          <p className="text-sm text-red-400 mt-1" role="alert">{error}</p>
+        )}
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4">
-        {items.map((item) => (
-          <Card
-            key={item.itemId}
-            isPressable
-            className="bg-gray-800 hover:bg-gray-700 transition-colors group"
-            onPress={() => handleItemClick(item)}
-          >
-            <CardBody className="p-0">
-              <div className="aspect-[2/3] bg-gray-700 rounded-t-lg overflow-hidden relative">
-                {item.thumbnailUrl ? (
-                  <img
-                    src={item.thumbnailUrl}
-                    alt={item.name || 'Item'}
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
-                    loading="lazy"
-                    onError={(e) => {
-                      (e.target as HTMLImageElement).style.display = 'none';
-                    }}
-                  />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center text-gray-500 text-sm">
-                    No Image
-                  </div>
-                )}
-
-                {item.hasSubtitles && (
-                  <div className="absolute top-2 right-2 bg-blue-600 text-white text-xs px-2 py-1 rounded">
-                    CC
-                  </div>
-                )}
-              </div>
-
-              <div className="p-3">
-                <h3 className="font-medium text-sm line-clamp-2" title={item.name || 'Unnamed'}>
-                  {item.name || 'Unnamed'}
-                </h3>
-              </div>
-            </CardBody>
-          </Card>
-        ))}
+      <div className="poster-grid">
+        {items.map((item) => {
+          const isContainer = libraryType === 'TvShows' || item.type === 'Series' || item.type === 'BoxSet';
+          const isBoxSet = item.type === 'BoxSet';
+          return (
+            <PosterCard
+              key={item.itemId}
+              item={item}
+              title={item.name || 'Unnamed'}
+              thumbnailUrl={item.thumbnailUrl}
+              hasSubtitles={item.hasSubtitles && !isContainer}
+              hasEnglishDub={Boolean(item.hasEnglishDub)}
+              isAnimeSubOnly={Boolean(item.isAnimeSubOnly)}
+              videoWidth={!isContainer ? item.videoWidth : undefined}
+              videoHeight={!isContainer ? item.videoHeight : undefined}
+              onOpen={handleItemClick}
+              actionLabel={
+                isBoxSet
+                  ? queueingBoxSetId === item.itemId
+                    ? 'Queueing...'
+                    : '+ Queue'
+                  : !isContainer
+                    ? '+ Queue'
+                    : undefined
+              }
+              actionDisabled={isBoxSet ? queueingBoxSetId !== null : false}
+              onAction={isBoxSet ? handleQueueBoxSet : !isContainer ? handleQueueSingle : undefined}
+            />
+          );
+        })}
       </div>
 
       {items.length === 0 && !isSearching && (
         <div className="text-center py-12">
           <p className="text-gray-400 mb-4">
-            {searchQuery
-              ? `No items found for "${searchQuery}"`
+            {searchQuery || selectedGenreIds.length > 0
+              ? 'No items match your active search or genre filter.'
               : 'This library is empty.'}
           </p>
-          {searchQuery && (
-            <Button onPress={clearSearch} variant="ghost">
-              Clear search
+          {(searchQuery || selectedGenreIds.length > 0) && (
+            <Button onPress={clearAllFilters} variant="ghost">
+              Clear filters
             </Button>
           )}
         </div>
       )}
 
       {hasMore && items.length > 0 && (
-        <div className="flex justify-center mt-8">
-          <Button color="primary" isLoading={loadingMore} onPress={handleLoadMore}>
-            Load more
+        <div ref={sentinelRef} className="flex justify-center mt-8 py-2">
+          <Button color="primary" variant="flat" isLoading={loadingMore} onPress={handleLoadMore}>
+            {loadingMore ? 'Loading more...' : 'Load more'}
           </Button>
         </div>
       )}
@@ -305,7 +604,11 @@ function LibraryPage() {
           onClose={() => setSubtitleModalOpen(false)}
           itemId={selectedItem.itemId}
           itemName={selectedItem.name || 'Unknown'}
+          videoBitrate={selectedItem.videoBitrate}
+          videoWidth={selectedItem.videoWidth}
+          videoHeight={selectedItem.videoHeight}
           subtitles={selectedItem.subtitles}
+          audioTracks={selectedItem.audioTracks}
         />
       )}
     </div>

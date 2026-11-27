@@ -48,6 +48,39 @@ export default class ProxyManager {
         return proxy;
     }
 
+    /** Creates many proxies at once with a single atomic disk write. */
+    public static createProxiesBulk(specs: Array<{ itemId: string; options?: ProxyOptions }>): Proxy[] {
+        const created: Proxy[] = [];
+        for (const spec of specs) {
+            const proxy = new Proxy(spec.itemId, spec.options);
+            ProxyManager.proxies.set(proxy.id, proxy);
+            created.push(proxy);
+        }
+        if (created.length > 0) {
+            ProxyManager.persist();
+        }
+        return created;
+    }
+
+    /** Stores per-episode base HLS query params across many proxies with one disk write. */
+    public static setHlsBaseParamsBulk(
+        updates: Array<{ proxyId: string; baseParams: Record<string, string> }>,
+    ): void {
+        let changed = false;
+        for (const { proxyId, baseParams } of updates) {
+            const proxy = ProxyManager.proxies.get(proxyId);
+            if (!proxy) continue;
+            proxy.options = {
+                ...(proxy.options || {}),
+                hlsBaseParams: baseParams,
+            };
+            changed = true;
+        }
+        if (changed) {
+            ProxyManager.persist();
+        }
+    }
+
     /** Returns proxy if present and not expired; deletes expired entries. */
     public static getProxy(id: string) {
         const proxy = ProxyManager.proxies.get(id);
