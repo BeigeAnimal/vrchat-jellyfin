@@ -18,7 +18,7 @@ A Jellyfin web client and capability-URL streaming proxy designed for VRChat, Ch
 > [!IMPORTANT]
 > ### AI Use Disclosure
 >
-> I'm sorry for everyone's code this Ai touched, none of this is my work, any prompts I gave the Ai were to optimize this for my system environment (Unraid + 3800x + Arc A380) and I cannot guarantee it'll run on other GPUs or have issues.
+> I'm sorry for everyone's code this Ai touched, none of this is my work, any prompts I gave the Ai were to optimize this for my system environment (Unraid 7.4.1 + R7 3800x + Arc A380) and I cannot guarantee it'll run on other GPUs or have issues.
 > 
 > New features, bug fixes, automated tests, documentation updates, and the icon (`icon.png`) in this fork were co-authored with **Google Gemini** (via Google Antigravity) under the direction, testing, and review of **[BeigeAnimal](https://github.com/BeigeAnimal)**. Google Gemini is explicitly credited as a contributor in commit trailers (`Co-authored-by`) and in [AI_DISCLOSURE.md](./AI_DISCLOSURE.md).
 
