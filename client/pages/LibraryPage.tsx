@@ -95,7 +95,7 @@ function LibraryPage() {
   );
   const [subtitleModalOpen, setSubtitleModalOpen] = useState(false);
   const [selectedItem, setSelectedItem] = useState<LibraryItem | null>(null);
-  const [queueingBoxSetId, setQueueingBoxSetId] = useState<string | null>(null);
+  const [queueingItemId, setQueueingItemId] = useState<string | null>(null);
   const { addItem, addItems } = useQueue();
 
   const loadingMoreRef = useRef(false);
@@ -338,7 +338,7 @@ function LibraryPage() {
   const handleQueueBoxSet = useCallback(
     async (item: LibraryItem) => {
       const colName = item.name || 'Collection';
-      setQueueingBoxSetId(item.itemId);
+      setQueueingItemId(item.itemId);
       setError(null);
       try {
         const res = await fetch(`/api/collections/${item.itemId}/playable`);
@@ -354,7 +354,10 @@ function LibraryPage() {
           audioTracks?: AudioTrack[];
           subtitles?: SubtitleTrack[];
         }> = await res.json();
-        if (playable.length === 0) return;
+        if (playable.length === 0) {
+          setError(`No playable videos found in "${colName}".`);
+          return;
+        }
         addItems(
           playable.map((entry) => ({
             itemId: entry.itemId,
@@ -373,7 +376,66 @@ function LibraryPage() {
         console.error('Error queueing collection:', err);
         setError(`Failed to queue "${colName}".`);
       } finally {
-        setQueueingBoxSetId(null);
+        setQueueingItemId(null);
+      }
+    },
+    [addItems],
+  );
+
+  const handleQueueSeries = useCallback(
+    async (item: LibraryItem) => {
+      const showName = item.name || 'Show';
+      setQueueingItemId(item.itemId);
+      setError(null);
+      try {
+        const res = await fetch(`/tvshows/${item.itemId}/episodes`);
+        if (!res.ok) throw new Error(`Failed to fetch show episodes: ${res.status}`);
+        const episodes: Array<{
+          itemId: string;
+          name: string | null;
+          index: number | null;
+          seasonIndex?: number | null;
+          seasonName?: string | null;
+          thumbnailUrl: string | null;
+          videoBitrate?: number;
+          videoWidth?: number;
+          videoHeight?: number;
+          audioTracks?: AudioTrack[];
+          subtitles?: SubtitleTrack[];
+        }> = await res.json();
+        if (episodes.length === 0) {
+          setError(`No playable episodes found for "${showName}".`);
+          return;
+        }
+        addItems(
+          episodes.map((ep) => {
+            const sPrefix = ep.seasonIndex != null ? `S${String(ep.seasonIndex).padStart(2, '0')}` : '';
+            const ePrefix = ep.index != null ? `E${String(ep.index).padStart(2, '0')}` : '';
+            const code = `${sPrefix}${ePrefix}`;
+            const epLabel = code
+              ? `${code}: ${ep.name || 'Unnamed Episode'}`
+              : ep.seasonName
+                ? `${ep.seasonName} - ${ep.name || 'Unnamed Episode'}`
+                : ep.name || 'Unnamed Episode';
+            return {
+              itemId: ep.itemId,
+              name: epLabel,
+              contextLabel: ep.seasonName ? `${showName} · ${ep.seasonName}` : showName,
+              thumbnailUrl: ep.thumbnailUrl,
+              videoBitrate: ep.videoBitrate,
+              videoWidth: ep.videoWidth,
+              videoHeight: ep.videoHeight,
+              audioTracks: ep.audioTracks || [],
+              subtitles: ep.subtitles || [],
+            };
+          }),
+          `Queued all ${episodes.length} episode(s) of ${showName}`,
+        );
+      } catch (err) {
+        console.error('Error queueing show:', err);
+        setError(`Failed to queue "${showName}".`);
+      } finally {
+        setQueueingItemId(null);
       }
     },
     [addItems],
@@ -545,8 +607,9 @@ function LibraryPage() {
 
       <div className="poster-grid">
         {items.map((item) => {
-          const isContainer = libraryType === 'TvShows' || item.type === 'Series' || item.type === 'BoxSet';
           const isBoxSet = item.type === 'BoxSet';
+          const isSeries = !isBoxSet && (item.type === 'Series' || libraryType === 'TvShows');
+          const isContainer = isBoxSet || isSeries;
           return (
             <PosterCard
               key={item.itemId}
@@ -560,16 +623,12 @@ function LibraryPage() {
               videoHeight={!isContainer ? item.videoHeight : undefined}
               onOpen={handleItemClick}
               actionLabel={
-                isBoxSet
-                  ? queueingBoxSetId === item.itemId
-                    ? 'Queueing...'
-                    : '+ Queue'
-                  : !isContainer
-                    ? '+ Queue'
-                    : undefined
+                isContainer && queueingItemId === item.itemId ? 'Queueing...' : '+ Queue'
               }
-              actionDisabled={isBoxSet ? queueingBoxSetId !== null : false}
-              onAction={isBoxSet ? handleQueueBoxSet : !isContainer ? handleQueueSingle : undefined}
+              actionDisabled={isContainer ? queueingItemId !== null : false}
+              onAction={
+                isBoxSet ? handleQueueBoxSet : isSeries ? handleQueueSeries : handleQueueSingle
+              }
             />
           );
         })}

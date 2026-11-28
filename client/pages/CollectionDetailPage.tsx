@@ -45,6 +45,7 @@ function CollectionDetailPage() {
   const [items, setItems] = useState<CollectionItem[]>(() => initialSnap?.items || []);
   const [loading, setLoading] = useState<boolean>(() => !initialSnap);
   const [queueingAll, setQueueingAll] = useState(false);
+  const [queueingItemId, setQueueingItemId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [subtitleModalOpen, setSubtitleModalOpen] = useState(false);
   const [selectedItem, setSelectedItem] = useState<CollectionItem | null>(null);
@@ -139,6 +140,134 @@ function CollectionDetailPage() {
     [addItem, title],
   );
 
+  const handleQueueContainer = useCallback(
+    async (item: CollectionItem) => {
+      const itemName = item.name || 'Item';
+      setQueueingItemId(item.itemId);
+      setError(null);
+      try {
+        if (item.type === 'Series') {
+          const res = await fetch(`/tvshows/${item.itemId}/episodes`);
+          if (!res.ok) throw new Error(`Failed to fetch show episodes: ${res.status}`);
+          const episodes: Array<{
+            itemId: string;
+            name: string | null;
+            index: number | null;
+            seasonIndex?: number | null;
+            seasonName?: string | null;
+            thumbnailUrl: string | null;
+            videoBitrate?: number;
+            videoWidth?: number;
+            videoHeight?: number;
+            audioTracks?: AudioTrack[];
+            subtitles?: SubtitleTrack[];
+          }> = await res.json();
+          if (episodes.length === 0) {
+            setError(`No playable episodes found for "${itemName}".`);
+            return;
+          }
+          addItems(
+            episodes.map((ep) => {
+              const sPrefix = ep.seasonIndex != null ? `S${String(ep.seasonIndex).padStart(2, '0')}` : '';
+              const ePrefix = ep.index != null ? `E${String(ep.index).padStart(2, '0')}` : '';
+              const code = `${sPrefix}${ePrefix}`;
+              const epLabel = code
+                ? `${code}: ${ep.name || 'Unnamed Episode'}`
+                : ep.seasonName
+                  ? `${ep.seasonName} - ${ep.name || 'Unnamed Episode'}`
+                  : ep.name || 'Unnamed Episode';
+              return {
+                itemId: ep.itemId,
+                name: epLabel,
+                contextLabel: ep.seasonName ? `${itemName} · ${ep.seasonName}` : itemName,
+                thumbnailUrl: ep.thumbnailUrl,
+                videoBitrate: ep.videoBitrate,
+                videoWidth: ep.videoWidth,
+                videoHeight: ep.videoHeight,
+                audioTracks: ep.audioTracks || [],
+                subtitles: ep.subtitles || [],
+              };
+            }),
+            `Queued all ${episodes.length} episode(s) of ${itemName}`,
+          );
+        } else if (item.type === 'Season') {
+          const res = await fetch(`/seasons/${item.itemId}/episodes`);
+          if (!res.ok) throw new Error(`Failed to fetch season episodes: ${res.status}`);
+          const episodes: Array<{
+            itemId: string;
+            name: string | null;
+            index: number | null;
+            thumbnailUrl: string | null;
+            videoBitrate?: number;
+            videoWidth?: number;
+            videoHeight?: number;
+            audioTracks?: AudioTrack[];
+            subtitles?: SubtitleTrack[];
+          }> = await res.json();
+          if (episodes.length === 0) {
+            setError(`No playable episodes found for "${itemName}".`);
+            return;
+          }
+          addItems(
+            episodes.map((ep) => {
+              const ePrefix = ep.index != null ? `E${String(ep.index).padStart(2, '0')}: ` : '';
+              return {
+                itemId: ep.itemId,
+                name: `${ePrefix}${ep.name || 'Unnamed Episode'}`,
+                contextLabel: `${title} · ${itemName}`,
+                thumbnailUrl: ep.thumbnailUrl,
+                videoBitrate: ep.videoBitrate,
+                videoWidth: ep.videoWidth,
+                videoHeight: ep.videoHeight,
+                audioTracks: ep.audioTracks || [],
+                subtitles: ep.subtitles || [],
+              };
+            }),
+            `Queued ${episodes.length} episode(s) from ${itemName}`,
+          );
+        } else if (item.type === 'BoxSet') {
+          const res = await fetch(`/api/collections/${item.itemId}/playable`);
+          if (!res.ok) throw new Error(`Failed to fetch collection items: ${res.status}`);
+          const playable: Array<{
+            itemId: string;
+            name: string;
+            contextLabel?: string;
+            thumbnailUrl: string | null;
+            videoBitrate?: number;
+            videoWidth?: number;
+            videoHeight?: number;
+            audioTracks?: AudioTrack[];
+            subtitles?: SubtitleTrack[];
+          }> = await res.json();
+          if (playable.length === 0) {
+            setError(`No playable videos found in "${itemName}".`);
+            return;
+          }
+          addItems(
+            playable.map((entry) => ({
+              itemId: entry.itemId,
+              name: entry.name,
+              contextLabel: entry.contextLabel ? `${itemName} · ${entry.contextLabel}` : itemName,
+              thumbnailUrl: entry.thumbnailUrl,
+              videoBitrate: entry.videoBitrate,
+              videoWidth: entry.videoWidth,
+              videoHeight: entry.videoHeight,
+              audioTracks: entry.audioTracks || [],
+              subtitles: entry.subtitles || [],
+            })),
+            `Queued ${playable.length} item(s) from ${itemName}`,
+          );
+        }
+      } catch (err) {
+        console.error('Error queueing item:', err);
+        setError(`Failed to queue "${itemName}".`);
+      } finally {
+        setQueueingItemId(null);
+      }
+    },
+    [addItems, title],
+  );
+
   const handleQueueCollection = async () => {
     if (items.length === 0) return;
 
@@ -217,7 +346,7 @@ function CollectionDetailPage() {
     );
   }
 
-  if (error) {
+  if (error && items.length === 0) {
     return (
       <div className="p-4 sm:p-8 lg:px-10 max-w-[1860px] mx-auto">
         <Button onPress={handleBack} variant="ghost" className="mb-4">
@@ -248,13 +377,21 @@ function CollectionDetailPage() {
             </p>
           </div>
           {(playableItems.length > 0 || hasExpandableSeries) && (
-            <Button color="primary" isLoading={queueingAll} onPress={handleQueueCollection}>
+            <Button
+              color="primary"
+              isLoading={queueingAll}
+              isDisabled={queueingItemId !== null}
+              onPress={handleQueueCollection}
+            >
               {hasExpandableSeries
                 ? '+ Queue Entire Collection'
                 : `+ Queue Collection (${playableItems.length})`}
             </Button>
           )}
         </div>
+        {error && (
+          <p className="text-sm text-red-400 mt-2" role="alert">{error}</p>
+        )}
       </div>
 
       <div className="poster-grid">
@@ -275,8 +412,11 @@ function CollectionDetailPage() {
               videoWidth={!isContainer ? item.videoWidth : undefined}
               videoHeight={!isContainer ? item.videoHeight : undefined}
               onOpen={handleItemClick}
-              actionLabel={!isContainer ? '+ Queue' : undefined}
-              onAction={!isContainer ? handleQueueSingle : undefined}
+              actionLabel={
+                isContainer && queueingItemId === item.itemId ? 'Queueing...' : '+ Queue'
+              }
+              actionDisabled={isContainer ? queueingItemId !== null || queueingAll : false}
+              onAction={isContainer ? handleQueueContainer : handleQueueSingle}
             />
           );
         })}

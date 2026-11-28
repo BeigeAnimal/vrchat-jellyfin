@@ -102,7 +102,7 @@ function PosterCardInner<T>({
       <button
         type="button"
         onClick={() => onOpen(item)}
-        className="flex flex-col justify-start items-stretch w-full text-left flex-1 group cursor-pointer"
+        className="flex flex-col justify-start items-stretch w-full text-center flex-1 group cursor-pointer"
       >
         <div className="aspect-[2/3] w-full shrink-0 bg-gray-700 overflow-hidden relative">
           {thumbnailUrl && !failed ? (
@@ -153,8 +153,8 @@ function PosterCardInner<T>({
           )}
         </div>
 
-        <div className="p-3">
-          <h3 className="font-medium text-sm line-clamp-2" title={title}>
+        <div className="p-3 w-full flex-1 flex items-center justify-center">
+          <h3 className="font-medium text-sm text-center line-clamp-2" title={title}>
             {title}
           </h3>
         </div>
