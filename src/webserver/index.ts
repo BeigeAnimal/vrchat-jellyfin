@@ -12,8 +12,10 @@ import { isAllowedImageType, sanitizeImageQuery } from "../jellyfin/imageUrl";
 import {
     isValidHlsPlaylistId,
     isValidHlsSegmentName,
+    isValidStreamFilenameStem,
     rewriteHlsPlaylist,
     sanitizeIncomingHlsQuery,
+    sanitizeStreamTitleSlug,
 } from "../jellyfin/hlsRewrite";
 import { mergeHlsSegmentParams } from "../jellyfin/hlsQueue";
 import { isAbortOrDisconnectError, pipeUpstreamResponse } from "./streamProxy";
@@ -381,11 +383,14 @@ app.post("/i/:id", requireJellyfin, async (req, res) => {
         }
 
         const proxy = ProxyManager.createProxy(itemId, options);
+        const hlsSlug = sanitizeStreamTitleSlug(req.body?.title, "master", true);
+        const mp4Slug = sanitizeStreamTitleSlug(req.body?.title, "direct", false);
+        const streamSlug = sanitizeStreamTitleSlug(req.body?.title, "", false);
         res.json({
             id: proxy.id,
-            hlsPath: `/v/${proxy.id}/master.m3u8`,
-            directPath: `/v/${proxy.id}/direct.mp4`,
-            streamPath: `/v/${proxy.id}`,
+            hlsPath: `/v/${proxy.id}/${hlsSlug}.m3u8`,
+            directPath: `/v/${proxy.id}/${mp4Slug}.mp4`,
+            streamPath: streamSlug ? `/v/${proxy.id}/${streamSlug}.mp4` : `/v/${proxy.id}`,
             expiresAt: new Date(proxy.createdAt.getTime() + ProxyManager.PROXY_TIMEOUT).toISOString(),
         });
     } catch (error) {
@@ -466,15 +471,41 @@ app.post("/queues", requireJellyfin, async (req, res) => {
             proxySpecs.map((s) => ({ itemId: s.itemId, options: s.options })),
         );
 
-        const mintedEntries = createdProxies.map((proxy, idx) => ({
-            proxyId: proxy.id,
-            itemId: proxySpecs[idx].itemId,
-            name: proxySpecs[idx].name,
-            subtitle: proxySpecs[idx].subtitle,
-            hlsPath: `/v/${proxy.id}/master.m3u8`,
-            directPath: `/v/${proxy.id}/direct.mp4`,
-            streamPath: `/v/${proxy.id}`,
-        }));
+        const mintedEntries = createdProxies.map((proxy, idx) => {
+            const spec = proxySpecs[idx];
+            const itemTitle = spec.subtitle ? `${spec.subtitle} - ${spec.name}` : spec.name;
+            const hlsSlug = sanitizeStreamTitleSlug(itemTitle, "master", true);
+            const mp4Slug = sanitizeStreamTitleSlug(itemTitle, "direct", false);
+            return {
+                proxyId: proxy.id,
+                itemId: spec.itemId,
+                name: spec.name,
+                subtitle: spec.subtitle,
+                hlsPath: `/v/${proxy.id}/${hlsSlug}.m3u8`,
+                directPath: `/v/${proxy.id}/${mp4Slug}.mp4`,
+                streamPath: `/v/${proxy.id}/${mp4Slug}.mp4`,
+            };
+        });
+
+        let derivedQueueName = typeof name === "string" && name.trim() ? name.trim() : "";
+        if (!derivedQueueName && proxySpecs.length > 0) {
+            const subtitles = proxySpecs.map((s) => (s.subtitle || "").trim()).filter(Boolean);
+            const uniqueSubtitles = new Set(subtitles);
+            const prefixes = proxySpecs
+                .map((s) => (s.subtitle || "").split(" · ")[0].trim())
+                .filter(Boolean);
+            const uniquePrefixes = new Set(prefixes);
+            if (subtitles.length === proxySpecs.length && uniqueSubtitles.size === 1) {
+                derivedQueueName = subtitles[0];
+            } else if (prefixes.length === proxySpecs.length && uniquePrefixes.size === 1) {
+                derivedQueueName = prefixes[0];
+            } else if (proxySpecs.length === 1) {
+                derivedQueueName = proxySpecs[0].name;
+            } else {
+                derivedQueueName = `${proxySpecs[0].name}_Queue`;
+            }
+        }
+        const queueSlug = sanitizeStreamTitleSlug(derivedQueueName, "playlist", false);
 
         const queue = QueueManager.createQueue(
             mintedEntries.map((m) => ({
@@ -492,7 +523,7 @@ app.post("/queues", requireJellyfin, async (req, res) => {
 
         res.json({
             id: queue.id,
-            playlistPath: `/v/q/${queue.id}/playlist.m3u8`,
+            playlistPath: `/v/q/${queue.id}/${queueSlug}.m3u8`,
             segmentLength: queueSegmentLength ?? null,
             items: mintedEntries,
             expiresAt: new Date(queue.createdAt.getTime() + ProxyManager.PROXY_TIMEOUT).toISOString(),
@@ -609,8 +640,13 @@ app.get("/subtitles/:itemId", requireJellyfin, async (req, res) => {
 });
 
 // Continuous multi-episode / multi-season HLS playlist under /v/* (works with existing /v/* proxy rules)
+// Supports both legacy `playlist.m3u8` and title-based `<Title>.m3u8` URLs.
 // Backed by QueuePlaylistCache (pre-warmed on POST /queues, single-flight deduplicated, compacted & gzipped).
-app.get("/v/q/:queueId/playlist.m3u8", async (req, res) => {
+app.get("/v/q/:queueId/:filename.m3u8", async (req, res) => {
+    if (!isValidStreamFilenameStem(req.params.filename)) {
+        res.status(400).send("Invalid queue playlist filename.");
+        return;
+    }
     const queue = QueueManager.getQueue(req.params.queueId);
     if (!queue) {
         res.status(404).send("Queue not found or expired. Generate a new queue from the UI.");
@@ -650,71 +686,7 @@ app.get("/v/q/:queueId/playlist.m3u8", async (req, res) => {
     }
 });
 
-// Seekable HLS master playlist for VRChat AVPro (supports scrubbing & late-joiner sync)
-app.get("/v/:id/master.m3u8", async (req, res) => {
-    const proxy = ProxyManager.getProxy(req.params.id);
-    if (!proxy) {
-        res.status(404).send("Proxy not found or expired. Mint a new URL from the UI.");
-        return;
-    }
-    if (!jellyfinReady) {
-        res.status(503).send("Jellyfin authentication not ready; retry shortly.");
-        return;
-    }
-
-    const abortController = new AbortController();
-    const onEarlyClose = () => {
-        if (!res.writableEnded) abortController.abort();
-    };
-    res.on("close", onEarlyClose);
-
-    try {
-        const response = await client.getHlsMasterPlaylist(
-            proxy.itemId,
-            proxy.id,
-            proxy.options,
-            abortController.signal,
-        );
-        res.off("close", onEarlyClose);
-
-        if (!response.ok) {
-            const errorText = await response.text().catch(() => "");
-            console.error("Jellyfin HLS master.m3u8 fetch failed:", {
-                status: response.status,
-                statusText: response.statusText,
-                bodySnippet: errorText.slice(0, 200),
-            });
-            res.status(502).send("Failed to fetch HLS master playlist from Jellyfin.");
-            return;
-        }
-
-        const rawPlaylist = await response.text();
-        const safePlaylist = rewriteHlsPlaylist(rawPlaylist, proxy.itemId);
-
-        const acceptsGzip = /\bgzip\b/i.test(String(req.headers["accept-encoding"] || ""));
-        res.setHeader("Content-Type", "application/vnd.apple.mpegurl");
-        res.setHeader("Cache-Control", "no-cache");
-        res.setHeader("Access-Control-Allow-Origin", "*");
-        res.setHeader("Vary", "Accept-Encoding");
-        if (acceptsGzip && safePlaylist.length > 1024) {
-            const gz = zlib.gzipSync(Buffer.from(safePlaylist, "utf8"), { level: 6 });
-            res.setHeader("Content-Encoding", "gzip");
-            res.setHeader("Content-Length", String(gz.length));
-            res.status(200).send(gz);
-        } else {
-            res.status(200).send(safePlaylist);
-        }
-    } catch (err) {
-        res.off("close", onEarlyClose);
-        if (abortController.signal.aborted || isAbortOrDisconnectError(err)) return;
-        console.error("Error in /v/:id/master.m3u8 route:", err);
-        if (!res.headersSent) {
-            res.status(500).send("Internal server error while proxying HLS master playlist.");
-        }
-    }
-});
-
-// Seekable HLS variant playlist (lists all VOD segments so players can seek to any timestamp)
+// Seekable HLS variant playlist (MUST be registered BEFORE /v/:id/:filename.m3u8 so main.m3u8 isn't shadowed)
 app.get("/v/:id/main.m3u8", async (req, res) => {
     const proxy = ProxyManager.getProxy(req.params.id);
     if (!proxy) {
@@ -774,6 +746,74 @@ app.get("/v/:id/main.m3u8", async (req, res) => {
         console.error("Error in /v/:id/main.m3u8 route:", err);
         if (!res.headersSent) {
             res.status(500).send("Internal server error while proxying HLS variant playlist.");
+        }
+    }
+});
+
+// Seekable HLS master playlist for VRChat AVPro (supports legacy master.m3u8 and title-based <Title>.m3u8)
+app.get("/v/:id/:filename.m3u8", async (req, res) => {
+    if (!isValidStreamFilenameStem(req.params.filename)) {
+        res.status(400).send("Invalid HLS playlist filename.");
+        return;
+    }
+    const proxy = ProxyManager.getProxy(req.params.id);
+    if (!proxy) {
+        res.status(404).send("Proxy not found or expired. Mint a new URL from the UI.");
+        return;
+    }
+    if (!jellyfinReady) {
+        res.status(503).send("Jellyfin authentication not ready; retry shortly.");
+        return;
+    }
+
+    const abortController = new AbortController();
+    const onEarlyClose = () => {
+        if (!res.writableEnded) abortController.abort();
+    };
+    res.on("close", onEarlyClose);
+
+    try {
+        const response = await client.getHlsMasterPlaylist(
+            proxy.itemId,
+            proxy.id,
+            proxy.options,
+            abortController.signal,
+        );
+        res.off("close", onEarlyClose);
+
+        if (!response.ok) {
+            const errorText = await response.text().catch(() => "");
+            console.error("Jellyfin HLS master.m3u8 fetch failed:", {
+                status: response.status,
+                statusText: response.statusText,
+                bodySnippet: errorText.slice(0, 200),
+            });
+            res.status(502).send("Failed to fetch HLS master playlist from Jellyfin.");
+            return;
+        }
+
+        const rawPlaylist = await response.text();
+        const safePlaylist = rewriteHlsPlaylist(rawPlaylist, proxy.itemId);
+
+        const acceptsGzip = /\bgzip\b/i.test(String(req.headers["accept-encoding"] || ""));
+        res.setHeader("Content-Type", "application/vnd.apple.mpegurl");
+        res.setHeader("Cache-Control", "no-cache");
+        res.setHeader("Access-Control-Allow-Origin", "*");
+        res.setHeader("Vary", "Accept-Encoding");
+        if (acceptsGzip && safePlaylist.length > 1024) {
+            const gz = zlib.gzipSync(Buffer.from(safePlaylist, "utf8"), { level: 6 });
+            res.setHeader("Content-Encoding", "gzip");
+            res.setHeader("Content-Length", String(gz.length));
+            res.status(200).send(gz);
+        } else {
+            res.status(200).send(safePlaylist);
+        }
+    } catch (err) {
+        res.off("close", onEarlyClose);
+        if (abortController.signal.aborted || isAbortOrDisconnectError(err)) return;
+        console.error("Error in /v/:id/master.m3u8 route:", err);
+        if (!res.headersSent) {
+            res.status(500).send("Internal server error while proxying HLS master playlist.");
         }
     }
 });
@@ -955,6 +995,15 @@ async function proxyVideoEndpoint(
 // Direct Play static MP4 proxy with full HTTP Range (206 Partial Content) seeking
 app.get("/v/:id/direct.mp4", async (req, res) => {
     await proxyVideoEndpoint(req, res, true);
+});
+
+// Title-based MP4 stream URL (honors proxy.options.directPlay for Direct Play vs transcoded MP4)
+app.get("/v/:id/:filename.mp4", async (req, res) => {
+    if (!isValidStreamFilenameStem(req.params.filename)) {
+        res.status(400).send("Invalid stream filename.");
+        return;
+    }
+    await proxyVideoEndpoint(req, res, false);
 });
 
 // Bare GET for VRChat (no cookies). Capability id in the path is the secret.

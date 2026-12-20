@@ -3,6 +3,7 @@
 const SECRET_QUERY_KEYS = new Set(["api_key", "apikey", "token", "x-emby-token"]);
 const SAFE_PLAYLIST_ID = /^[A-Za-z0-9_-]+$/;
 const SAFE_SEGMENT_NAME = /^-?\d+\.(ts|mp4|m4s|aac|vtt|webvtt)$/i;
+const SAFE_STREAM_FILENAME_STEM = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
 
 /**
  * Strips authentication query parameters (e.g. api_key) and converts any absolute
@@ -67,6 +68,47 @@ export function isValidHlsPlaylistId(playlistId: string): boolean {
 
 export function isValidHlsSegmentName(segment: string): boolean {
     return SAFE_SEGMENT_NAME.test(segment);
+}
+
+export function isValidStreamFilenameStem(stem: string): boolean {
+    return SAFE_STREAM_FILENAME_STEM.test(stem);
+}
+
+/**
+ * Converts a media title into a URL-safe filename stem for minted `/v/...` links
+ * so VRChat video players that parse the URL filename display the media title
+ * instead of `master`, `direct`, or `playlist`.
+ */
+export function sanitizeStreamTitleSlug(
+    rawTitle: unknown,
+    fallback: string,
+    reserveMain = false,
+): string {
+    if (typeof rawTitle !== "string") return fallback;
+
+    let slug = rawTitle
+        .normalize("NFKD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/&/g, " and ")
+        .replace(/['’]/g, "")
+        .replace(/[^A-Za-z0-9_-]+/g, "_")
+        .replace(/_+/g, "_")
+        .replace(/[_-]*-[_-]*/g, "-")
+        .replace(/^[_-]+|[_-]+$/g, "");
+
+    if (slug.length > 80) {
+        slug = slug.slice(0, 80).replace(/[_-]+$/g, "");
+    }
+
+    if (!slug || !SAFE_STREAM_FILENAME_STEM.test(slug)) {
+        return fallback;
+    }
+
+    if (reserveMain && slug.toLowerCase() === "main") {
+        return "main_video";
+    }
+
+    return slug;
 }
 
 /**

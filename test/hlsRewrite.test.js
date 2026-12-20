@@ -7,7 +7,9 @@ const {
     sanitizeHlsUri,
     isValidHlsPlaylistId,
     isValidHlsSegmentName,
+    isValidStreamFilenameStem,
     sanitizeIncomingHlsQuery,
+    sanitizeStreamTitleSlug,
 } = require("../dist/jellyfin/hlsRewrite");
 
 describe("HLS playlist rewriter (no client-visible secrets)", () => {
@@ -72,5 +74,31 @@ describe("HLS playlist rewriter (no client-visible secrets)", () => {
 
     it("sanitizeHlsUri handles bare relative paths cleanly", () => {
         assert.equal(sanitizeHlsUri("hls1/main/5.ts?a=1&api_key=x", "id1"), "hls1/main/5.ts?a=1");
+    });
+
+    it("sanitizes media titles into safe stream filename stems", () => {
+        assert.equal(
+            sanitizeStreamTitleSlug("Black Lagoon · Season 1 - E01: The Black Lagoon", "master", true),
+            "Black_Lagoon_Season_1-E01_The_Black_Lagoon",
+        );
+        assert.equal(
+            sanitizeStreamTitleSlug("Café & Bob's Movie!", "direct"),
+            "Cafe_and_Bobs_Movie",
+        );
+        // Reserved "main" filename must not collide with /v/:id/main.m3u8
+        assert.equal(sanitizeStreamTitleSlug("main", "master", true), "main_video");
+        assert.equal(sanitizeStreamTitleSlug("MAIN", "master", true), "main_video");
+        assert.equal(sanitizeStreamTitleSlug("main", "direct", false), "main");
+        // Empty / non-ASCII titles fall back cleanly
+        assert.equal(sanitizeStreamTitleSlug("", "playlist"), "playlist");
+        assert.equal(sanitizeStreamTitleSlug("日本語タイトル", "master", true), "master");
+        assert.equal(sanitizeStreamTitleSlug(undefined, "direct"), "direct");
+        // Truncates long titles cleanly at <= 80 chars without trailing separators
+        const longSlug = sanitizeStreamTitleSlug("A very long title ".repeat(10), "master", true);
+        assert.ok(longSlug.length <= 80);
+        assert.equal(isValidStreamFilenameStem(longSlug), true);
+        assert.equal(/[_-]$/.test(longSlug), false);
+        assert.equal(isValidStreamFilenameStem("../escape"), false);
+        assert.equal(isValidStreamFilenameStem("-leading-dash"), false);
     });
 });

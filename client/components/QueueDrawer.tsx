@@ -257,10 +257,27 @@ function QueueDrawer() {
         effectiveFormat !== 'direct' && resolutionConfig.presets.length > 0 && selectedResolution
           ? RESOLUTION_PRESETS[selectedResolution]
           : null;
+      const contexts = items.map((it) => (it.contextLabel || '').trim()).filter(Boolean);
+      const uniqueContexts = new Set(contexts);
+      const prefixes = items
+        .map((it) => (it.contextLabel || '').split(' · ')[0].trim())
+        .filter(Boolean);
+      const uniquePrefixes = new Set(prefixes);
+      let queueName: string;
+      if (contexts.length === items.length && uniqueContexts.size === 1) {
+        queueName = contexts[0];
+      } else if (prefixes.length === items.length && uniquePrefixes.size === 1) {
+        queueName = prefixes[0];
+      } else if (items.length === 1) {
+        queueName = items[0].name;
+      } else {
+        queueName = `${items[0].name} Queue`;
+      }
       const response = await fetch('/queues', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          name: queueName,
           ...formatOpts,
           bakeSubtitles,
           subtitleMethod: bakeSubtitles ? 'Encode' : effectiveFormat.startsWith('hls') ? 'Drop' : 'Embed',

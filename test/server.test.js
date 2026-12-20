@@ -489,7 +489,13 @@ describe("end-to-end compiled server", () => {
             assert.equal(queueRes.status, 200);
             const queueData = JSON.parse(queueRes.body);
             assert.equal(queueData.items.length, 2);
-            assert.match(queueData.playlistPath, /^\/v\/q\/[A-Za-z0-9_-]+\/playlist\.m3u8$/);
+            assert.match(queueData.playlistPath, /^\/v\/q\/[A-Za-z0-9_-]+\/Episode_1_Queue\.m3u8$/);
+
+            // Legacy /v/q/:queueId/playlist.m3u8 route must remain backwards-compatible
+            const legacyQueueRes = await httpRequest(
+                `http://127.0.0.1:${webPort}/v/q/${queueData.id}/playlist.m3u8`,
+            );
+            assert.equal(legacyQueueRes.status, 200);
 
             const stitchedRes = await httpRequest(`http://127.0.0.1:${webPort}${queueData.playlistPath}`);
             assert.equal(stitchedRes.status, 200);

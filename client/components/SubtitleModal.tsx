@@ -137,12 +137,17 @@ function SubtitleModal({
         : null;
 
     try {
+      const mintTitle =
+        contextLabel && (contextLabel.includes(' · ') || /^E\d+/i.test(itemName))
+          ? `${contextLabel} - ${itemName}`
+          : itemName;
       const response = await fetch(`/i/${itemId}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
+          title: mintTitle,
           audioStreamIndex,
           subtitleStreamIndex,
           bakeSubtitles: subtitleStreamIndex !== null ? bakeSubtitles : undefined,

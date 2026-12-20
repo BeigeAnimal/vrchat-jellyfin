@@ -99,10 +99,15 @@ describe("WebUI Auth helpers & anti-bypass rules", () => {
         assert.equal(isPublicStreamRequest("GET", `/v/${validId}/hls1/main/-1.mp4`), true);
         assert.equal(isPublicStreamRequest("GET", `/v/${validId}/hls1/main/363.ts`), true);
         assert.equal(isPublicStreamRequest("GET", `/v/q/${validId}/playlist.m3u8`), true);
+        assert.equal(isPublicStreamRequest("GET", `/v/${validId}/Black_Lagoon-E01.m3u8`), true);
+        assert.equal(isPublicStreamRequest("HEAD", `/v/${validId}/Black_Lagoon-E01.m3u8`), true);
+        assert.equal(isPublicStreamRequest("GET", `/v/${validId}/Backrooms.mp4`), true);
+        assert.equal(isPublicStreamRequest("GET", `/v/q/${validId}/Black_Lagoon_Season_1.m3u8`), true);
 
         // Method tampering on valid stream paths MUST be rejected
         assert.equal(isPublicStreamRequest("POST", `/v/${validId}`), false);
         assert.equal(isPublicStreamRequest("DELETE", `/v/${validId}/master.m3u8`), false);
+        assert.equal(isPublicStreamRequest("POST", `/v/${validId}/Black_Lagoon-E01.m3u8`), false);
         assert.equal(isPublicStreamRequest("PUT", `/v/${validId}`), false);
 
         // Case tricks, short IDs, non-stream paths, and traversals MUST be rejected
@@ -110,6 +115,8 @@ describe("WebUI Auth helpers & anti-bypass rules", () => {
         assert.equal(isPublicStreamRequest("GET", `/v/short`), false);
         assert.equal(isPublicStreamRequest("GET", `/v/`), false);
         assert.equal(isPublicStreamRequest("GET", `/v/${validId}/`), false);
+        assert.equal(isPublicStreamRequest("GET", `/v/${validId}/bad.exe`), false);
+        assert.equal(isPublicStreamRequest("GET", `/v/${validId}/-bad.m3u8`), false);
         assert.equal(isPublicStreamRequest("GET", `/v/${validId}/hls1/main/bad.exe`), false);
         assert.equal(isPublicStreamRequest("GET", `/v/${validId}/../../libraries`), false);
         assert.equal(isPublicStreamRequest("GET", `/v/../libraries`), false);

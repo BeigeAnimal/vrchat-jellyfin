@@ -24,11 +24,10 @@ const WHITELIST_FINGERPRINT_SALT = Buffer.from("vrchat-jellyfin-ip-whitelist-v1"
  */
 const PUBLIC_STREAM_PATTERNS: RegExp[] = [
     /^\/v\/[A-Za-z0-9_-]{16,128}$/,
-    /^\/v\/[A-Za-z0-9_-]{16,128}\/direct\.mp4$/,
-    /^\/v\/[A-Za-z0-9_-]{16,128}\/master\.m3u8$/,
-    /^\/v\/[A-Za-z0-9_-]{16,128}\/main\.m3u8$/,
+    /^\/v\/[A-Za-z0-9_-]{16,128}\/[A-Za-z0-9][A-Za-z0-9_-]{0,99}\.mp4$/,
+    /^\/v\/[A-Za-z0-9_-]{16,128}\/[A-Za-z0-9][A-Za-z0-9_-]{0,99}\.m3u8$/,
     /^\/v\/[A-Za-z0-9_-]{16,128}\/hls1\/[A-Za-z0-9_-]+\/-?\d+\.(ts|mp4|m4s|aac|vtt|webvtt)$/i,
-    /^\/v\/q\/[A-Za-z0-9_-]{16,128}\/playlist\.m3u8$/,
+    /^\/v\/q\/[A-Za-z0-9_-]{16,128}\/[A-Za-z0-9][A-Za-z0-9_-]{0,99}\.m3u8$/,
 ];
 
 /** SPA page routes that redirect unauthenticated browser navigations to /login. */
