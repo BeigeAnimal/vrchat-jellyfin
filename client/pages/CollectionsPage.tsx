@@ -245,6 +245,7 @@ function CollectionsPage() {
       navigate(`/collections/${collection.itemId}`, {
         state: {
           collectionName: collection.name || 'Unnamed Collection',
+          backPath: '/collections',
           backLabel: 'Collections',
         },
       });

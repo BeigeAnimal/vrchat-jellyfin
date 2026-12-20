@@ -29,17 +29,33 @@ function SeasonPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const navigationType = useNavigationType();
-  const navState = (location.state || {}) as { showName?: string; showId?: string };
+  const navState = (location.state || {}) as {
+    showName?: string;
+    showId?: string;
+    backPath?: string;
+    backLabel?: string;
+  };
   const { addItem, addItems } = useQueue();
 
   const cacheKey = `season:${seasonId || ''}`;
   const initialSnap =
     navigationType === 'POP'
-      ? getPageSnapshot<{ seasonName: string; episodes: Episode[] }>(cacheKey)?.data
+      ? getPageSnapshot<{
+          seasonName: string;
+          showId?: string;
+          showName?: string;
+          episodes: Episode[];
+        }>(cacheKey)?.data
       : undefined;
 
   const [episodes, setEpisodes] = useState<Episode[]>(() => initialSnap?.episodes || []);
   const [seasonName, setSeasonName] = useState<string>(() => initialSnap?.seasonName || '');
+  const [resolvedShowId, setResolvedShowId] = useState<string | undefined>(
+    () => initialSnap?.showId || navState.showId,
+  );
+  const [resolvedShowName, setResolvedShowName] = useState<string | undefined>(
+    () => initialSnap?.showName || navState.showName,
+  );
   const [loading, setLoading] = useState<boolean>(() => !initialSnap);
   const [error, setError] = useState<string | null>(null);
   const [subtitleModalOpen, setSubtitleModalOpen] = useState(false);
@@ -63,8 +79,11 @@ function SeasonPage() {
         }
         const seasonData = await seasonResponse.json();
         const resolvedName = seasonData.name || `Season ${seasonData.index || 'Unknown'}`;
-        const resolvedSeriesId = navState.showId || seasonData.seriesId;
+        const resolvedSeriesId: string | undefined = navState.showId || seasonData.seriesId || undefined;
+        const resolvedSeriesName: string | undefined = navState.showName || seasonData.seriesName || undefined;
         setSeasonName(resolvedName);
+        setResolvedShowId(resolvedSeriesId);
+        setResolvedShowName(resolvedSeriesName);
 
         const query = resolvedSeriesId ? `?seriesId=${encodeURIComponent(resolvedSeriesId)}` : '';
         const episodesResponse = await fetch(`/seasons/${seasonId}/episodes${query}`);
@@ -74,7 +93,12 @@ function SeasonPage() {
         const episodesData = await episodesResponse.json();
         setEpisodes(episodesData);
         hydratedIdRef.current = seasonId;
-        setPageSnapshot(cacheKey, { seasonName: resolvedName, episodes: episodesData });
+        setPageSnapshot(cacheKey, {
+          seasonName: resolvedName,
+          showId: resolvedSeriesId,
+          showName: resolvedSeriesName,
+          episodes: episodesData,
+        });
       } catch (err) {
         console.error('Error fetching episodes:', err);
         setError('Failed to load episodes. Please try again later.');
@@ -84,9 +108,9 @@ function SeasonPage() {
     };
 
     fetchEpisodes();
-  }, [seasonId, cacheKey, navState.showId]);
+  }, [seasonId, cacheKey, navState.showId, navState.showName]);
 
-  const contextLabel = navState.showName ? `${navState.showName} · ${seasonName}` : seasonName;
+  const contextLabel = resolvedShowName ? `${resolvedShowName} · ${seasonName}` : seasonName;
 
   const handleEpisodeClick = useCallback((episode: Episode) => {
     setSelectedEpisode(episode);
@@ -129,8 +153,19 @@ function SeasonPage() {
   };
 
   const handleBackClick = () => {
-    navigate(-1);
+    const idx = window.history.state?.idx;
+    if (navState.backPath && typeof idx === 'number' && idx > 0) {
+      navigate(-1);
+    } else if (navState.backPath) {
+      navigate(navState.backPath);
+    } else if (resolvedShowId) {
+      navigate(`/tvshow/${resolvedShowId}`);
+    } else {
+      navigate('/');
+    }
   };
+
+  const backButtonLabel = navState.backLabel || resolvedShowName || 'Libraries';
 
   if (loading) {
     return (
@@ -154,7 +189,7 @@ function SeasonPage() {
       <div className="p-4 sm:p-8 lg:px-10 max-w-[1860px] mx-auto">
         <div className="mb-4">
           <Button onPress={handleBackClick} variant="ghost" className="mb-4">
-            ← Back
+            ← {backButtonLabel}
           </Button>
           <h1 className="text-2xl sm:text-3xl font-bold">{seasonName}</h1>
         </div>
@@ -176,12 +211,12 @@ function SeasonPage() {
     <div className="p-4 sm:p-8 lg:px-10 max-w-[1860px] mx-auto">
       <div className="mb-8">
         <Button onPress={handleBackClick} variant="ghost" className="mb-4">
-          ← Back
+          ← {backButtonLabel}
         </Button>
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h1 className="text-2xl sm:text-3xl font-bold mb-1">
-              {navState.showName ? `${navState.showName} — ${seasonName}` : seasonName}
+              {resolvedShowName ? `${resolvedShowName} — ${seasonName}` : seasonName}
             </h1>
             <p className="text-gray-400">Select an episode or add episodes to your queue</p>
           </div>

@@ -323,16 +323,22 @@ function LibraryPage() {
     (item: LibraryItem) => {
       if (item.type === 'BoxSet') {
         navigate(`/collections/${item.itemId}`, {
-          state: { collectionName: item.name || 'Collection', backLabel: title },
+          state: {
+            collectionName: item.name || 'Collection',
+            backPath: `/library/${libraryId}`,
+            backLabel: title,
+          },
         });
       } else if (libraryType === 'TvShows' || item.type === 'Series') {
-        navigate(`/tvshow/${item.itemId}`);
+        navigate(`/tvshow/${item.itemId}`, {
+          state: { backPath: `/library/${libraryId}`, backLabel: title },
+        });
       } else {
         setSelectedItem(item);
         setSubtitleModalOpen(true);
       }
     },
-    [libraryType, navigate, title],
+    [libraryType, libraryId, navigate, title],
   );
 
   const handleQueueBoxSet = useCallback(

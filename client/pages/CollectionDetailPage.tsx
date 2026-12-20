@@ -30,7 +30,11 @@ function CollectionDetailPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const navigationType = useNavigationType();
-  const navState = (location.state || {}) as { collectionName?: string; backLabel?: string };
+  const navState = (location.state || {}) as {
+    collectionName?: string;
+    backPath?: string;
+    backLabel?: string;
+  };
   const { addItem, addItems } = useQueue();
 
   const cacheKey = `collection:${collectionId || ''}`;
@@ -94,10 +98,10 @@ function CollectionDetailPage() {
 
   const handleBack = () => {
     const idx = window.history.state?.idx;
-    if (typeof idx === 'number' && idx > 0) {
+    if (navState.backPath && typeof idx === 'number' && idx > 0) {
       navigate(-1);
     } else {
-      navigate('/collections');
+      navigate(navState.backPath || '/collections');
     }
   };
 
@@ -108,19 +112,27 @@ function CollectionDetailPage() {
   const handleItemClick = useCallback(
     (item: CollectionItem) => {
       if (item.type === 'Series') {
-        navigate(`/tvshow/${item.itemId}`);
+        navigate(`/tvshow/${item.itemId}`, {
+          state: { backPath: `/collections/${collectionId}`, backLabel: title },
+        });
       } else if (item.type === 'Season') {
-        navigate(`/season/${item.itemId}`);
+        navigate(`/season/${item.itemId}`, {
+          state: { showName: title, backPath: `/collections/${collectionId}`, backLabel: title },
+        });
       } else if (item.type === 'BoxSet') {
         navigate(`/collections/${item.itemId}`, {
-          state: { collectionName: item.name || 'Collection' },
+          state: {
+            collectionName: item.name || 'Collection',
+            backPath: `/collections/${collectionId}`,
+            backLabel: title,
+          },
         });
       } else {
         setSelectedItem(item);
         setSubtitleModalOpen(true);
       }
     },
-    [navigate],
+    [navigate, collectionId, title],
   );
 
   const handleQueueSingle = useCallback(
@@ -350,7 +362,7 @@ function CollectionDetailPage() {
     return (
       <div className="p-4 sm:p-8 lg:px-10 max-w-[1860px] mx-auto">
         <Button onPress={handleBack} variant="ghost" className="mb-4">
-          ← {navState.backLabel || 'Back'}
+          ← {navState.backLabel || 'Collections'}
         </Button>
         <h1 className="text-2xl sm:text-3xl font-bold mb-8">{title}</h1>
         <div className="text-red-400 text-center" role="alert">
@@ -367,7 +379,7 @@ function CollectionDetailPage() {
     <div className="p-4 sm:p-8 lg:px-10 max-w-[1860px] mx-auto">
       <div className="mb-8">
         <Button onPress={handleBack} variant="ghost" className="mb-4">
-          ← {navState.backLabel || 'Back'}
+          ← {navState.backLabel || 'Collections'}
         </Button>
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>

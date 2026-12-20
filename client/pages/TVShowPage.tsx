@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
-import { useParams, useNavigate, useNavigationType } from 'react-router-dom';
+import { useParams, useNavigate, useLocation, useNavigationType } from 'react-router-dom';
 import { Card, CardBody, Button } from '@heroui/react';
 import { useQueue } from '../context/QueueContext';
 import { AudioTrack, SubtitleTrack } from '../utils/tracks';
@@ -41,7 +41,9 @@ function formatEpisodeLabel(ep: ShowEpisodeResponse, fallbackSeason?: string): s
 function TVShowPage() {
   const { showId } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const navigationType = useNavigationType();
+  const navState = (location.state || {}) as { backPath?: string; backLabel?: string };
   const { addItems } = useQueue();
 
   const cacheKey = `tvshow:${showId || ''}`;
@@ -49,6 +51,7 @@ function TVShowPage() {
     navigationType === 'POP'
       ? getPageSnapshot<{
           showName: string;
+          parentLibraryId?: string;
           hasEnglishDub: boolean;
           isAnimeSubOnly: boolean;
           seasons: Season[];
@@ -57,6 +60,9 @@ function TVShowPage() {
 
   const [seasons, setSeasons] = useState<Season[]>(() => initialSnap?.seasons || []);
   const [showName, setShowName] = useState<string>(() => initialSnap?.showName || '');
+  const [parentLibraryId, setParentLibraryId] = useState<string | undefined>(
+    () => initialSnap?.parentLibraryId,
+  );
   const [hasEnglishDub, setHasEnglishDub] = useState<boolean>(() => Boolean(initialSnap?.hasEnglishDub));
   const [isAnimeSubOnly, setIsAnimeSubOnly] = useState<boolean>(() =>
     Boolean(initialSnap?.isAnimeSubOnly),
@@ -83,9 +89,11 @@ function TVShowPage() {
         }
         const showData = await showResponse.json();
         const resolvedName = showData.name || 'Unknown Show';
+        const resolvedParentLibraryId: string | undefined = showData.parentId || undefined;
         const resolvedDub = Boolean(showData.hasEnglishDub);
         const resolvedSubOnly = Boolean(showData.isAnimeSubOnly);
         setShowName(resolvedName);
+        setParentLibraryId(resolvedParentLibraryId);
         setHasEnglishDub(resolvedDub);
         setIsAnimeSubOnly(resolvedSubOnly);
 
@@ -98,6 +106,7 @@ function TVShowPage() {
         hydratedIdRef.current = showId;
         setPageSnapshot(cacheKey, {
           showName: resolvedName,
+          parentLibraryId: resolvedParentLibraryId,
           hasEnglishDub: resolvedDub,
           isAnimeSubOnly: resolvedSubOnly,
           seasons: seasonsData,
@@ -116,7 +125,12 @@ function TVShowPage() {
   const handleSeasonClick = useCallback(
     (season: Season) => {
       navigate(`/season/${season.itemId}`, {
-        state: { showName, showId },
+        state: {
+          showName,
+          showId,
+          backPath: `/tvshow/${showId}`,
+          backLabel: showName || 'Show',
+        },
       });
     },
     [navigate, showName, showId],
@@ -185,8 +199,19 @@ function TVShowPage() {
   };
 
   const handleBackClick = () => {
-    navigate(-1);
+    const idx = window.history.state?.idx;
+    if (navState.backPath && typeof idx === 'number' && idx > 0) {
+      navigate(-1);
+    } else if (navState.backPath) {
+      navigate(navState.backPath);
+    } else if (parentLibraryId) {
+      navigate(`/library/${parentLibraryId}`);
+    } else {
+      navigate('/');
+    }
   };
+
+  const backButtonLabel = navState.backLabel || (parentLibraryId ? 'Library' : 'Libraries');
 
   if (loading) {
     return (
@@ -210,7 +235,7 @@ function TVShowPage() {
       <div className="p-4 sm:p-8 lg:px-10 max-w-[1860px] mx-auto">
         <div className="mb-4">
           <Button onPress={handleBackClick} variant="ghost" className="mb-4">
-            ← Back
+            ← {backButtonLabel}
           </Button>
           <h1 className="text-2xl sm:text-3xl font-bold">{showName}</h1>
         </div>
@@ -232,7 +257,7 @@ function TVShowPage() {
     <div className="p-4 sm:p-8 lg:px-10 max-w-[1860px] mx-auto">
       <div className="mb-8">
         <Button onPress={handleBackClick} variant="ghost" className="mb-4">
-          ← Back
+          ← {backButtonLabel}
         </Button>
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>

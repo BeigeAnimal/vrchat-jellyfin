@@ -1282,6 +1282,7 @@ export default class JellyfinClient {
                     ItemFields.MediaSources,
                     ItemFields.Tags,
                     ItemFields.Genres,
+                    ItemFields.ParentId,
                 ],
             });
 
@@ -1305,6 +1306,7 @@ export default class JellyfinClient {
                 name: item.Name,
                 type: item.Type,
                 index: item.IndexNumber,
+                parentId: item.ParentId || undefined,
                 seriesId: item.SeriesId || undefined,
                 seriesName: item.SeriesName || undefined,
                 thumbnailUrl: this.getImageUrl(item.Id!, 'Primary', item.ImageTags),
